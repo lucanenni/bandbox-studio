@@ -275,9 +275,14 @@ class Controls:
             new_id = parsed.get("new_preset_id")
             check_id = new_id if action["action"] in ("duplicate", "save_as") else parsed["source_id"]
             found = next((item for item in result["inventory"] if item["preset_id"] == check_id), None)
-            result["inventory_verified"] = found is not None and (not parsed.get("name") or found["name"] == parsed["name"])
-            if action["action"] in ("duplicate", "save_as") and found is not None:
-                result["inventory_verified"] &= found["genre"] == parsed["genre"]
+            if action["action"] == "delete":
+                # Success means the ID is now gone, not present -- the opposite
+                # of every other operation's inventory check below.
+                result["inventory_verified"] = found is None
+            else:
+                result["inventory_verified"] = found is not None and (not parsed.get("name") or found["name"] == parsed["name"])
+                if action["action"] in ("duplicate", "save_as") and found is not None:
+                    result["inventory_verified"] &= found["genre"] == parsed["genre"]
             if not result["inventory_verified"]:
                 result.update(verified=False, status="operation_reported_inventory_unverified")
             elif action["action"] in ("duplicate", "save_as"):
@@ -339,6 +344,36 @@ class Controls:
         result = await self.preset_operation(presets.rename(self.channel, preset_id, name))
         if result["verified"] and self.preview and self.preview["info"]["preset_id"] == preset_id:
             self.preview["info"]["name"] = name
+        return result
+
+    @serialized
+    async def factory_reset_preset(self, preset_id: int, confirm_destructive: bool = False) -> dict:
+        """Irreversibly restore a factory preset (ID<51) to its factory defaults, discarding any saved edits. Only set confirm_destructive when the user has explicitly confirmed this specific, unrecoverable action. Not yet confirmed against our own hardware -- see docs/protocol.md."""
+        if confirm_destructive is not True:
+            raise ValueError("confirm_destructive must be explicitly True; this cannot be undone")
+        result = await self.preset_operation(presets.factory_reset(self.channel, preset_id))
+        if result["verified"] and self.preview and self.preview["info"]["preset_id"] == preset_id:
+            self.preview = None
+        return result
+
+    @serialized
+    async def delete_preset(self, preset_id: int, confirm_destructive: bool = False) -> dict:
+        """Irreversibly delete a USER preset (ID51+). Factory presets are protected. Only set confirm_destructive when the user has explicitly confirmed this specific, unrecoverable action. Not yet confirmed against our own hardware -- see docs/protocol.md."""
+        if confirm_destructive is not True:
+            raise ValueError("confirm_destructive must be explicitly True; this cannot be undone")
+        result = await self.preset_operation(presets.delete(self.channel, preset_id))
+        if result["verified"] and self.preview and self.preview["info"]["preset_id"] == preset_id:
+            self.preview = None
+        return result
+
+    @serialized
+    async def discard_edits(self, preset_id: int, confirm_destructive: bool = False) -> dict:
+        """Irreversibly discard preset_id's live unsaved edits, reverting to its last saved state. Only set confirm_destructive when the user has explicitly confirmed this specific, unrecoverable action. Not yet confirmed against our own hardware -- see docs/protocol.md."""
+        if confirm_destructive is not True:
+            raise ValueError("confirm_destructive must be explicitly True; this cannot be undone")
+        result = await self.preset_operation(presets.discard(self.channel, preset_id))
+        if result["verified"] and self.preview and self.preview["info"]["preset_id"] == preset_id:
+            self.preview = None
         return result
 
     @serialized
@@ -463,6 +498,29 @@ class Controls:
     async def set_tool(self, control: str, value: bool | int | float | str) -> dict:
         """Set one named onboard control: drum/metronome, tuner or looper playback. Only source-verified names/ranges are accepted. Never clears/discards loops, resets or changes firmware."""
         request = onboard.build_set(control, value)
+        result = await self.exchange(request, lambda raw: onboard.response_matches(request, request["response_feature"], bytes.fromhex(raw)))
+        if result["verified"]:
+            result["state"] = onboard.decode_response(request["response_feature"], bytes.fromhex(result["values"][-1]["value_hex"]))
+        return result
+
+    @serialized
+    async def set_pickup_type(self, channel: int, pickup_type: str) -> dict:
+        """Set a guitar input's pickup type (channel 1 or 3 only). A direct named choice, not yet confirmed against our own hardware -- see docs/protocol.md."""
+        request = onboard.build_set_pickup_type(channel, pickup_type)
+        result = await self.exchange(request, lambda raw: onboard.response_matches(request, request["response_feature"], bytes.fromhex(raw)))
+        if result["verified"]:
+            result["state"] = onboard.decode_response(request["response_feature"], bytes.fromhex(result["values"][-1]["value_hex"]))
+        return result
+
+    @serialized
+    async def set_stem_channel(self, channel: int, control: Literal["type", "volume"], value: int | str) -> dict:
+        """Set a STEM AI channel's source type (channel 1 or 2, value a type name) or volume (channel 1-3, value 0..32 raw steps). Not yet confirmed against our own hardware -- see docs/protocol.md."""
+        if control == "type":
+            request = onboard.build_set_stem_channel_type(channel, value)
+        elif control == "volume":
+            request = onboard.build_set_stem_channel_volume(channel, value)
+        else:
+            raise ValueError("control must be 'type' or 'volume'")
         result = await self.exchange(request, lambda raw: onboard.response_matches(request, request["response_feature"], bytes.fromhex(raw)))
         if result["verified"]:
             result["state"] = onboard.decode_response(request["response_feature"], bytes.fromhex(result["values"][-1]["value_hex"]))

@@ -21,6 +21,12 @@ Usage:
     python3 tools/bandbox_ctl.py looper start|stop|undo|delete|play|pause
     python3 tools/bandbox_ctl.py raw <hex ID LE> <hex payload>      # e.g. raw 4234 02000301
     python3 tools/bandbox_ctl.py get <hex ID LE>                    # plain command=1 GET, e.g. get 4034 (inventory)
+    python3 tools/bandbox_ctl.py preset-op factory-reset|delete|discard <1-254> [--channel 1|3] --confirm
+        # Irreversible, no undo. factory-reset: ID<51 only. delete: ID 51+ only.
+        # discard: any ID (reverts that channel's unsaved live edits). Refuses
+        # to send anything without --confirm. Added from examining
+        # bandbox-stagehand's hardware captures of a Trio; not yet confirmed
+        # against our own hardware -- see docs/protocol.md.
 
 Any command accepts --wait <seconds> to change how long it listens for
 notifications after the write (default 4.0) -- useful to rule out a slow
@@ -54,6 +60,8 @@ ALLOW_ANONYMOUS = False  # opt-in via --allow-anonymous; see find_amp_client()
 LOOPER_ID = bytes.fromhex("4031")  # 0x3140 LE
 LOOPER_PLAYBACK_ID = bytes.fromhex("4531")  # 0x3145 LE
 PRESET_ID = bytes.fromhex("4234")  # 0x3442 LE
+PRESET_OP_ID = bytes.fromhex("4634")  # 0x3446 LE
+PRESET_OPS = {"factory-reset": 2, "delete": 7, "discard": 8}
 
 LOOPER_CMDS = {
     "start": (LOOPER_ID, bytes.fromhex("010001")),
@@ -233,6 +241,35 @@ def main():
         if not (1 <= idx <= 254):
             sys.exit("preset index must be 1-254 (1-27 factory, 51+ user)")
         frame = build_frame(PRESET_ID, bytes([0x02, 0x00, channel, idx]))
+        asyncio.run(send(frame, wait))
+        return
+
+    if args[0] == "preset-op":
+        channel = 3
+        if "--channel" in args:
+            i = args.index("--channel")
+            channel = int(args[i + 1])
+            del args[i:i + 2]
+        if channel not in (1, 3):
+            sys.exit("--channel must be 1 (Solo) or 3 (Trio)")
+        confirmed = "--confirm" in args
+        if confirmed:
+            args.remove("--confirm")
+        op_name = args[1]
+        if op_name not in PRESET_OPS:
+            sys.exit(f"unknown preset-op '{op_name}', choose from {list(PRESET_OPS)}")
+        preset_id = int(args[2])
+        if not (1 <= preset_id <= 254):
+            sys.exit("preset id must be 1-254 (1-27 factory, 51+ user)")
+        if op_name == "delete" and preset_id < 51:
+            sys.exit("factory presets cannot be deleted; only user presets (ID 51+)")
+        if op_name == "factory-reset" and preset_id >= 51:
+            sys.exit("factory-reset only applies to factory presets (ID < 51); "
+                     "user presets have no factory defaults to reset to")
+        if not confirmed:
+            sys.exit(f"this permanently {op_name}s preset {preset_id} on channel {channel} "
+                     "with no undo -- re-run with --confirm to actually send it")
+        frame = build_frame(PRESET_OP_ID, bytes([channel, PRESET_OPS[op_name], preset_id, 0xFF, 0xFF, 0x00]))
         asyncio.run(send(frame, wait))
         return
 

@@ -4,11 +4,21 @@ See evidence/preset-operations.md. Callers must check current inventory and
 selection, serialize requests, and require ACK plus matching report/readback.
 An operation report alone does not prove persistence. Do not retry creation
 after an ambiguous timeout. The factory-save block below is project policy.
+
+factory_reset, delete, and discard are irreversible: the device offers no
+undo. The MCP/CLI/GUI callers wrapping these builders must obtain the
+user's explicit confirmation before calling them -- this module itself
+builds the wire command unconditionally once its own ID/channel guards
+pass; it does not and cannot confirm user intent. Added from examining
+bandbox-stagehand's hardware captures of a Trio (see docs/protocol.md);
+not yet confirmed on our own hardware.
 """
 from collections.abc import Iterable, Mapping
 
-_OPERATIONS = {"duplicate": 1, "rename": 3, "save_user_preset": 4, "save_as": 9}
+_OPERATIONS = {"duplicate": 1, "rename": 3, "save_user_preset": 4, "save_as": 9,
+              "factory_reset": 2, "delete": 7, "discard": 8}
 _CREATIONS = {"duplicate", "save_as"}
+_NO_NAME_OPERATIONS = {"save_user_preset", "factory_reset", "delete", "discard"}
 
 
 def _id(value: int, label: str) -> int:
@@ -52,6 +62,11 @@ def _operation(action: str, channel: int, source_id: int,
     channel, source_id = _channel(channel), _id(source_id, "source_id")
     if action == "save_user_preset" and source_id < 51:
         raise ValueError("factory preset overwrite is blocked; create a user copy first")
+    if action == "delete" and source_id < 51:
+        raise ValueError("factory presets cannot be deleted; only user presets (ID 51+)")
+    if action == "factory_reset" and source_id >= 51:
+        raise ValueError("factory_reset only applies to factory presets (ID < 51); "
+                         "user presets have no factory defaults to reset to")
     encoded = b"" if name is None else _name(name)
     genre_byte = 255 if genre is None else _id(genre, "genre")
     value = bytes((channel, _OPERATIONS[action], source_id, 255,
@@ -77,6 +92,34 @@ def rename(channel: int, preset_id: int, name: str) -> dict:
     """Rename the currently selected preset without changing its ID."""
     _name(name)
     return _operation("rename", channel, preset_id, name)
+
+
+def factory_reset(channel: int, preset_id: int) -> dict:
+    """Irreversibly restore a factory preset (ID < 51) to its factory defaults.
+
+    The caller must obtain the user's explicit confirmation before calling
+    this -- this builder itself does not and cannot verify that.
+    """
+    return _operation("factory_reset", channel, preset_id)
+
+
+def delete(channel: int, preset_id: int) -> dict:
+    """Irreversibly delete a user preset (ID 51+). Factory presets are protected.
+
+    The caller must obtain the user's explicit confirmation before calling
+    this -- this builder itself does not and cannot verify that.
+    """
+    return _operation("delete", channel, preset_id)
+
+
+def discard(channel: int, preset_id: int) -> dict:
+    """Irreversibly discard the channel's live unsaved edits for preset_id,
+    reverting to its last saved state.
+
+    The caller must obtain the user's explicit confirmation before calling
+    this -- this builder itself does not and cannot verify that.
+    """
+    return _operation("discard", channel, preset_id)
 
 
 def save_user_preset(channel: int, preset_id: int) -> dict:
@@ -127,7 +170,7 @@ def parse_operation_response(value: bytes | str, expected: Mapping,
     requested = _fields(expected.get("value_hex"))
     if requested["new_preset_id"] is not None:
         raise ValueError("request cannot assign a destination preset ID")
-    name = requested["name"] if action != "save_user_preset" else None
+    name = requested["name"] if action not in _NO_NAME_OPERATIONS else None
     genre = requested["genre"] if action in _CREATIONS else None
     if action in _CREATIONS:
         _id(genre, "genre")
@@ -146,7 +189,7 @@ def parse_operation_response(value: bytes | str, expected: Mapping,
             raise ValueError("omitted source is allowed only for creation bound to prior inventory")
     elif report["source_id"] != requested["source_id"]:
         raise ValueError("operation response has a different source_id")
-    if action != "save_user_preset" and report["name"] != requested["name"]:
+    if action not in _NO_NAME_OPERATIONS and report["name"] != requested["name"]:
         raise ValueError("operation response has a different name")
     if action in _CREATIONS:
         if report["genre"] != requested["genre"]:

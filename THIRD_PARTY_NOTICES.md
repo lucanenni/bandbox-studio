@@ -9,6 +9,7 @@ The repository contains the project's implementation and protocol descriptions. 
 - [OpenJBL protocol notes](https://github.com/NiceDayZc/openjbl/blob/e6111667eaab8ee5816345605ac212f8d7d14725/docs/PROTOCOL.md), by the OpenJBL contributors, provided a reference for JBL's BLE service and Protocol 4 framing. Its portable-speaker commands are not treated as proof of BandBox compatibility.
 - [JBL One](https://storage.harman.com/release/jblone/appqrcode/jbloneglobal.html) versions 2.7.9 and 2.1.16 were examined to understand BandBox command formats and UI parameter mappings. Protocol knowledge was implemented in the project's own Python and Swift code. No proprietary app code is included.
 - [JBL BandBox Trio product information](https://www.jbl.com/BANDBOX-TRIO.html) identifies the target device.
+- [bandbox-stagehand](https://github.com/glebb/bandbox-stagehand), an independent, MIT-licensed project, documented a Trio's BLE command set from its own hardware captures. Several of this repo's controls (music source volume/mute, pitch shift, DI-to-PC output routing, mic delay/reverb/sensitivity, pickup type, STEM AI, favorite-preset list) were added by examining that documentation; none are yet confirmed against this project's own hardware -- see docs/protocol.md.
 
 ## Runtime dependencies
 
@@ -31,6 +32,34 @@ The following notice is retained for the OpenJBL reference material that informe
 MIT License
 
 Copyright (c) 2026 OpenJBL contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## bandbox-stagehand license notice
+
+The following notice is retained for the bandbox-stagehand reference material that informed the controls listed above. Its [upstream license](https://github.com/glebb/bandbox-stagehand/blob/main/LICENSE) is MIT:
+
+```text
+MIT License
+
+Copyright (c) 2026 the Bandbox Stagehand contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

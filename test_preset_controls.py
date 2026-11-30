@@ -1,7 +1,8 @@
 import math
 import unittest
 
-from preset_controls import (duplicate, parse_operation_response, rename, save_as,
+from preset_controls import (delete, discard, duplicate, factory_reset,
+                             parse_operation_response, rename, save_as,
                              save_user_preset, select)
 
 
@@ -132,10 +133,10 @@ class PresetResponseTests(unittest.TestCase):
             with self.subTest(reply=reply), self.assertRaises(ValueError):
                 parse_operation_response(reply, self.expected)
 
-    def test_rejects_tampered_descriptor_and_destructive_actions(self):
+    def test_rejects_tampered_descriptor_and_unsupported_actions(self):
         for key, value in (("command", 1), ("feature", 0x3442), ("response_feature", 0x3442),
                            ("setting_write", False), ("action", "save_as"),
-                           ("action", "delete"), ("value_hex", "03010133020454657374")):
+                           ("action", "erase_all"), ("value_hex", "03010133020454657374")):
             expected = {**self.expected, key: value}
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 parse_operation_response(self.reply, expected)
@@ -145,6 +146,54 @@ class PresetResponseTests(unittest.TestCase):
     def test_rejects_invalid_prior_inventory(self):
         with self.assertRaises(ValueError):
             parse_operation_response(self.reply, self.expected, [math.nan])
+
+
+class DestructiveOperationTests(unittest.TestCase):
+    """factory_reset/delete/discard (0x3446 ops 02/07/08): irreversible on the
+    device, added by examining bandbox-stagehand's hardware captures of a
+    Trio -- not yet confirmed on our own hardware. These builders take no
+    confirmation flag themselves; MCP/CLI/GUI callers must obtain the user's
+    explicit confirmation before calling them (see preset_controls.py)."""
+
+    def test_exact_fixtures_and_wire_shape(self):
+        self.assertEqual(factory_reset(3, 1)["value_hex"], "030201FFFF00")
+        self.assertEqual(delete(3, 51)["value_hex"], "030733FFFF00")
+        self.assertEqual(discard(1, 13)["value_hex"], "01080DFFFF00")
+        for descriptor in (factory_reset(3, 1), delete(3, 51), discard(1, 13)):
+            self.assertEqual((descriptor["feature"], descriptor["response_feature"],
+                              descriptor["command"], descriptor["setting_write"]),
+                             (0x3446, 0x3446, 2, True))
+
+    def test_factory_reset_is_blocked_for_user_presets(self):
+        with self.assertRaises(ValueError):
+            factory_reset(3, 51)
+        factory_reset(3, 50)  # highest factory ID; must not raise
+
+    def test_delete_is_blocked_for_factory_presets(self):
+        with self.assertRaises(ValueError):
+            delete(3, 50)
+        delete(3, 51)  # lowest user ID; must not raise
+
+    def test_discard_has_no_id_range_restriction(self):
+        discard(3, 1)
+        discard(3, 51)
+
+    def test_round_trips_through_parse_operation_response(self):
+        for builder, reply in ((lambda: factory_reset(3, 1), "030201FFFF00"),
+                              (lambda: delete(3, 51), "030733FFFF00"),
+                              (lambda: discard(1, 13), "01080DFFFF00")):
+            with self.subTest(reply=reply):
+                expected = builder()
+                report = parse_operation_response(reply, expected)
+                self.assertEqual(report["source_id"], bytes.fromhex(reply)[2])
+                self.assertIsNone(report["new_preset_id"])
+
+    def test_tampered_reply_or_action_is_rejected(self):
+        expected = delete(3, 51)
+        with self.assertRaises(ValueError):
+            parse_operation_response("030701FFFF00", expected)  # wrong source_id echoed
+        with self.assertRaises(ValueError):
+            parse_operation_response("030733FFFF00", {**expected, "action": "discard"})
 
 
 if __name__ == "__main__":

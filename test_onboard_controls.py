@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from onboard_controls import (
     READABLE_CONTROLS, SETTABLE_CONTROLS, build_read, build_set,
+    build_set_pickup_type, build_set_stem_channel_type, build_set_stem_channel_volume,
     decode_response, response_matches, describe_controls,
 )
 
@@ -176,6 +177,159 @@ class OnboardControlsTests(unittest.TestCase):
             decode_response(0xFFFF, b"\x00")
         with self.assertRaises(TypeError):
             decode_response(True, b"\x00")
+
+    # The following controls (music source, pitch shift, DI-to-PC routing, mic
+    # delay/reverb/sensitivity, pickup type, favorite presets) were added from
+    # examining the independent, MIT-licensed bandbox-stagehand project's
+    # hardware captures of a Trio -- not yet confirmed on our own hardware.
+
+    def test_range_controls_bounds_and_wire_encoding(self):
+        for name, low, high, feature in (("music_source_volume", 0, 32, 0x2D42),
+                                         ("mic1_delay", 0, 12, 0x0C09),
+                                         ("mic2_reverb", 0, 12, 0x0C0E)):
+            with self.subTest(name=name):
+                self.assertEqual(build_set(name, low)["value_hex"], f"{low:02X}")
+                self.assertEqual(build_set(name, high)["value_hex"], f"{high:02X}")
+                for bad in (low - 1, high + 1, True, 1.0):
+                    with self.assertRaises(ValueError):
+                        build_set(name, bad)
+                decoded = decode_response(feature, bytes([high]))
+                self.assertEqual((decoded["value"], decoded["within_ui_range"]), (high, True))
+                self.assertFalse(decode_response(feature, bytes([high + 1]))["within_ui_range"])
+
+    def test_pitch_shift_is_signed_and_bounded_to_the_confirmed_range(self):
+        self.assertEqual(build_set("pitch_shift", -3)["value_hex"], "FD")
+        self.assertEqual(build_set("pitch_shift", 3)["value_hex"], "03")
+        for bad in (-4, 4, 5):
+            with self.assertRaises(ValueError):
+                build_set("pitch_shift", bad)
+        decoded = decode_response(0x30C1, b"\xFD")
+        self.assertEqual(decoded["value"], -3)
+        # 0x30C0 (pitch_shift_active) is EVENT-only: decodable, but not a read control.
+        self.assertNotIn("pitch_shift_active", READABLE_CONTROLS)
+        self.assertTrue(decode_response(0x30C0, b"\x01")["value"])
+
+    def test_di_routing_fits_the_generic_bool_and_enum_dispatch(self):
+        self.assertEqual(build_set("di_output_location", "computer")["value_hex"], "02")
+        self.assertEqual(build_set("di_direct_monitor", False)["value_hex"], "00")
+        with self.assertRaises(ValueError):
+            build_set("di_output_location", "usb")
+        decoded = decode_response(0x3180, b"\x02")
+        self.assertEqual((decoded["value"], decoded["name"]), (2, "computer"))
+
+    def test_read_only_controls_reject_build_set(self):
+        for name in ("music_source_muted", "usb_status", "active_audio_source",
+                     "mic1_sensitivity", "mic2_sensitivity"):
+            with self.subTest(name=name):
+                self.assertIn(name, READABLE_CONTROLS)
+                self.assertNotIn(name, SETTABLE_CONTROLS)
+                with self.assertRaises(ValueError):
+                    build_set(name, True)
+
+    def test_usb_status_splits_inserted_bit_from_source(self):
+        decoded = decode_response(0x200A, b"\x87")
+        self.assertEqual((decoded["inserted"], decoded["source_raw"]), (True, 0x07))
+        self.assertFalse(decode_response(0x200A, b"\x03")["inserted"])
+
+    def test_active_audio_source_keeps_unknown_values_visible(self):
+        decoded = decode_response(0x0BA1, b"\x07")
+        self.assertEqual(decoded["name"], "computer")
+        self.assertIsNone(decode_response(0x0BA1, b"\x63")["name"])
+
+    def test_mic_sensitivity_decodes_float32(self):
+        decoded = decode_response(0x0C0C, struct.pack("<f", 2.4))
+        self.assertAlmostEqual(decoded["value"], 2.4, places=5)
+        with self.assertRaises(ValueError):
+            decode_response(0x0C0C, struct.pack("<f", math.nan))
+
+    def test_pickup_type_is_scoped_to_guitar_channels_only(self):
+        request = build_read("pickup_type", channel=1)
+        self.assertEqual((request["feature"], request["response_feature"], request["value_hex"]),
+                         (0x3402, 0x3403, "01"))
+        for bad_channel in (2, 4, None):
+            with self.assertRaises(ValueError):
+                build_read("pickup_type", channel=bad_channel)
+        with self.assertRaises(ValueError):
+            build_read("pickup_type", channel=1, input_type="guitar")
+        decoded = decode_response(0x3403, bytes([3, 2]))
+        self.assertEqual((decoded["channel"], decoded["name"]), (3, "passive_humbucker"))
+        self.assertTrue(response_matches(request, 0x3403, bytes([1, 0])))
+        self.assertFalse(response_matches(request, 0x3403, bytes([3, 0])))
+
+    def test_favorite_presets_takes_no_arguments_and_decodes_the_count_prefix(self):
+        request = build_read("favorite_presets")
+        self.assertEqual((request["feature"], request["response_feature"], request["value_hex"]),
+                         (0x3448, 0x3449, "03"))
+        with self.assertRaises(ValueError):
+            build_read("favorite_presets", channel=1)
+        decoded = decode_response(0x3449, bytes([3, 4, 1, 9, 14, 22]))
+        self.assertEqual(decoded["preset_ids"], [1, 9, 14, 22])
+        with self.assertRaises(ValueError):
+            decode_response(0x3449, bytes([3, 4, 1, 9]))
+
+    def test_set_pickup_type_rejects_non_guitar_channels(self):
+        request = build_set_pickup_type(3, "active")
+        self.assertEqual((request["feature"], request["response_feature"], request["value_hex"],
+                          request["setting_write"]), (0x3403, 0x3403, "0301", True))
+        for bad_channel in (2, 4, 0):
+            with self.assertRaises(ValueError):
+                build_set_pickup_type(bad_channel, "active")
+        with self.assertRaises(ValueError):
+            build_set_pickup_type(1, "tube")
+        self.assertTrue(response_matches(request, 0x3403, bytes([3, 1])))
+        self.assertFalse(response_matches(request, 0x3403, bytes([3, 0])))
+        # pickup_type is channel-scoped and intentionally not in the generic
+        # single-value SETTABLE_CONTROLS dispatch (see build_set_pickup_type).
+        self.assertNotIn("pickup_type", SETTABLE_CONTROLS)
+
+    def test_stem_ai_global_toggles_fit_the_generic_bool_dispatch(self):
+        self.assertEqual(build_set("stem_ai_enabled", True)["value_hex"], "01")
+        self.assertEqual(build_set("stem_karaoke_enabled", False)["value_hex"], "00")
+
+    def test_stem_channel_type_and_volume_have_different_channel_domains(self):
+        request = build_read("stem_channel_type", channel=2)
+        self.assertEqual((request["feature"], request["response_feature"]), (0x3083, 0x3081))
+        with self.assertRaises(ValueError):
+            build_read("stem_channel_type", channel=3)
+        volume_request = build_read("stem_channel_volume", channel=3)
+        self.assertEqual((volume_request["feature"], volume_request["response_feature"]), (0x3084, 0x3082))
+        with self.assertRaises(ValueError):
+            build_read("stem_channel_volume", channel=4)
+        decoded_type = decode_response(0x3081, bytes([1, 2]))
+        self.assertEqual((decoded_type["channel"], decoded_type["name"]), (1, "vocals"))
+        decoded_volume = decode_response(0x3082, bytes([3, 32]))
+        self.assertEqual((decoded_volume["channel"], decoded_volume["value"]), (3, 32))
+
+    def test_set_stem_channel_type_and_volume(self):
+        type_request = build_set_stem_channel_type(1, "guitar")
+        self.assertEqual(type_request["value_hex"], "0101")
+        with self.assertRaises(ValueError):
+            build_set_stem_channel_type(3, "guitar")
+        volume_request = build_set_stem_channel_volume(3, 32)
+        self.assertEqual(volume_request["value_hex"], "0320")
+        with self.assertRaises(ValueError):
+            build_set_stem_channel_volume(1, 33)
+        self.assertTrue(response_matches(type_request, 0x3081, bytes([1, 1])))
+        self.assertTrue(response_matches(volume_request, 0x3082, bytes([3, 32])))
+        self.assertFalse(response_matches(volume_request, 0x3082, bytes([3, 31])))
+
+    def test_mic_eq_decodes_but_has_no_read_or_set_path(self):
+        self.assertNotIn("mic_eq", READABLE_CONTROLS)
+        self.assertNotIn("mic_eq", SETTABLE_CONTROLS)
+        value = bytes([2, 3]) + struct.pack("<fff", 12.0, 0.0, -5.5)
+        decoded = decode_response(0x31C3, value)
+        self.assertEqual((decoded["channel"], decoded["input_type_name"]), (2, "line_in"))
+        self.assertAlmostEqual(decoded["bass_db"], 12.0, places=5)
+        self.assertAlmostEqual(decoded["treble_db"], -5.5, places=5)
+        with self.assertRaises(ValueError):
+            decode_response(0x31C3, value[:13])
+
+    def test_new_controls_appear_in_the_catalog(self):
+        catalog = describe_controls()
+        for name in ("music_source_volume", "pitch_shift", "di_output_location",
+                     "usb_status", "pickup_type", "favorite_presets"):
+            self.assertIn(name, catalog["readable_controls"])
+        self.assertEqual(catalog["readable_controls"]["pickup_type"]["arguments"]["channel"]["enum"], [1, 3])
 
 
 if __name__ == "__main__":

@@ -68,6 +68,30 @@ class FakeController:
         self.calls.append(("set_tool", {"control": control, "value": value}))
         return {"verified": self.result_verified, "state": {"value": value}}
 
+    async def factory_reset_preset(self, preset_id: int, confirm_destructive: bool = False):
+        self.calls.append(("factory_reset_preset", {"preset_id": preset_id, "confirm_destructive": confirm_destructive}))
+        if confirm_destructive is not True:
+            raise ValueError("confirm_destructive must be explicitly True; this cannot be undone")
+        if self.preview and self.preview["info"]["preset_id"] == preset_id:
+            self.preview = None
+        return {"verified": self.result_verified}
+
+    async def delete_preset(self, preset_id: int, confirm_destructive: bool = False):
+        self.calls.append(("delete_preset", {"preset_id": preset_id, "confirm_destructive": confirm_destructive}))
+        if confirm_destructive is not True:
+            raise ValueError("confirm_destructive must be explicitly True; this cannot be undone")
+        if self.preview and self.preview["info"]["preset_id"] == preset_id:
+            self.preview = None
+        return {"verified": self.result_verified, "inventory": [p for p in INVENTORY if p["preset_id"] != preset_id]}
+
+    async def discard_edits(self, preset_id: int, confirm_destructive: bool = False):
+        self.calls.append(("discard_edits", {"preset_id": preset_id, "confirm_destructive": confirm_destructive}))
+        if confirm_destructive is not True:
+            raise ValueError("confirm_destructive must be explicitly True; this cannot be undone")
+        if self.preview and self.preview["info"]["preset_id"] == preset_id:
+            self.preview = None
+        return {"verified": self.result_verified}
+
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -142,7 +166,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.reads, 0)
 
     async def test_only_named_actions_are_available(self):
-        for action in ("exchange", "saved_detail", "__class__", "delete_preset", "factory_reset"):
+        for action in ("exchange", "saved_detail", "__class__", "factory_reset", "raw_write"):
             response = await self.action(action)
             self.assertEqual(response.status_code, 400)
         self.assertEqual(self.controller.calls, [])
@@ -274,6 +298,34 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(response.json()["state"]["connected"])
         self.assertFalse(response.json()["ok"])
+
+    async def test_destructive_actions_are_rejected_without_the_confirmation_flag(self):
+        await self.load()
+        for action in ("factory_reset_preset", "delete_preset", "discard_edits"):
+            with self.subTest(action=action):
+                response = await self.action(action, {"preset_id": 52})
+                self.assertEqual(response.status_code, 400)
+                self.assertFalse(response.json()["ok"])
+                self.assertFalse(any(call[0] == action and call[1]["confirm_destructive"] is True
+                                     for call in self.controller.calls))
+
+    async def test_confirmed_delete_removes_the_preset_from_state_and_clears_current(self):
+        await self.load()
+        response = await self.action("delete_preset", {"preset_id": 52, "confirm_destructive": True})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["ok"])
+        self.assertIsNone(body["state"]["current"])
+        self.assertFalse(any(p["preset_id"] == 52 for p in body["state"]["presets"]))
+
+    async def test_confirmed_factory_reset_and_discard_mark_the_view_stale(self):
+        for action in ("factory_reset_preset", "discard_edits"):
+            with self.subTest(action=action):
+                await self.load()
+                response = await self.action(action, {"preset_id": 52, "confirm_destructive": True})
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.json()["state"]["editable"])
+                self.assertFalse(response.json()["state"]["dirty"])
 
 
 if __name__ == "__main__":

@@ -277,7 +277,7 @@ def serve() -> None:
         # so Solo (CH1) callers aren't told they're talking to CH3/a Trio.
         return doc.replace("CH3", CHANNEL_LABEL)
 
-    mcp = FastMCP(CONFIG["name"], instructions=chan_aware("Control CH3 presets and effects plus onboard tools. Read the effect/control catalogs for supported names and ranges. Saved preset reads do not capture unsaved edits. Select a preset through MCP before editing, or obtain explicit confirmation that live settings match saved settings. Create a separate preset for new tones, edit it, and save that user preset. Report physical/app changes so cached previews are not reused. Never retry an uncertain mutation. No firmware, reset, deletion, or loop discard tools are exposed."))
+    mcp = FastMCP(CONFIG["name"], instructions=chan_aware("Control CH3 presets and effects plus onboard tools. Read the effect/control catalogs for supported names and ranges. Saved preset reads do not capture unsaved edits. Select a preset through MCP before editing, or obtain explicit confirmation that live settings match saved settings. Create a separate preset for new tones, edit it, and save that user preset. Report physical/app changes so cached previews are not reused. Never retry an uncertain mutation. bandbox_factory_reset_preset, bandbox_delete_preset, and bandbox_discard_edits are irreversible and require confirm_destructive=True, which must only be set after the user has explicitly confirmed that exact action; never set it on your own judgement. No firmware or loop-discard tools are exposed."))
     for tool in (bandbox_inspect, bandbox_read_state, bandbox_list_presets, bandbox_read_current_preset,
                  bandbox_prepare_drive_change):
         mcp.tool(description=chan_aware(tool.__doc__),
@@ -294,6 +294,8 @@ def serve() -> None:
         ("bandbox_set_tool", controls.set_tool, False),
         ("bandbox_control_looper", controls.control_looper, False),
         ("bandbox_set_mixer_volume", controls.set_mixer_volume, False),
+        ("bandbox_set_pickup_type", controls.set_pickup_type, False),
+        ("bandbox_set_stem_channel", controls.set_stem_channel, False),
         ("bandbox_select_preset", controls.select_preset, False),
         ("bandbox_create_preset", controls.create_preset, False),
         ("bandbox_save_as", controls.save_as, False),
@@ -302,11 +304,15 @@ def serve() -> None:
         ("bandbox_set_effect_parameter", controls.set_effect_parameter, False),
         ("bandbox_set_effect_model", controls.set_effect_model, False),
         ("bandbox_set_effect_active", controls.set_effect_active, False),
+        ("bandbox_factory_reset_preset", controls.factory_reset_preset, False),
+        ("bandbox_delete_preset", controls.delete_preset, False),
+        ("bandbox_discard_edits", controls.discard_edits, False),
     ):
         mcp.tool(name=name, description=chan_aware(method.__doc__),
             annotations={"readOnlyHint": read_only,
-            "destructiveHint": name == "bandbox_save_user_preset", "idempotentHint": False,
-            "openWorldHint": False})(method)
+            "destructiveHint": name in ("bandbox_save_user_preset", "bandbox_factory_reset_preset",
+                                        "bandbox_delete_preset", "bandbox_discard_edits"),
+            "idempotentHint": False, "openWorldHint": False})(method)
     mcp.run(transport="stdio")
 
 

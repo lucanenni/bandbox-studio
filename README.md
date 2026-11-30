@@ -68,7 +68,7 @@ Reading the amp or opening the page changes no settings. To edit a tone in the G
 
 The amp's detail query returns **saved settings**, which may differ from unsaved knob or JBL One changes. After editing elsewhere, preserve any sound you want to keep on the amp, then load a saved preset again to establish a known starting point. The GUI and MCP coordinate their own writes through shared state, but cannot detect every physical-knob change.
 
-Uncertain writes are reported and never automatically retried. Firmware flashing, factory reset, preset deletion, loop discard, and arbitrary raw-write tools are not exposed. Existing-loop overdubbing is also unavailable. Saving a user preset intentionally overwrites that preset's previous saved sound.
+Uncertain writes are reported and never automatically retried. Firmware flashing, loop discard, and arbitrary raw-write tools are not exposed. Resetting a factory preset, deleting a user preset, and discarding a preset's unsaved edits are exposed but irreversible: each requires an explicit confirmation step beyond invoking the action (see [docs/protocol.md](docs/protocol.md)). Existing-loop overdubbing is also unavailable. Saving a user preset intentionally overwrites that preset's previous saved sound.
 
 ## Validation status
 

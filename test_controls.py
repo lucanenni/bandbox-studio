@@ -168,6 +168,47 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.control.preview)
         self.control.exchange.assert_awaited_once()
 
+    async def test_destructive_operations_require_explicit_confirmation(self):
+        for method, preset_id in ((self.control.factory_reset_preset, 1),
+                                  (self.control.delete_preset, 51),
+                                  (self.control.discard_edits, 1)):
+            with self.subTest(method=method.__name__):
+                self.control.preset_operation = AsyncMock()
+                with self.assertRaises(ValueError):
+                    await method(preset_id)
+                self.control.preset_operation.assert_not_awaited()
+
+    async def test_delete_is_verified_only_once_the_id_is_gone(self):
+        before = [{"preset_id": 51, "genre": 0, "name": "Copy"}, {"preset_id": 1, "genre": 0, "name": "Clean"}]
+        self.control.inventory = AsyncMock(side_effect=[before, [{"preset_id": 1, "genre": 0, "name": "Clean"}]])
+        self.control.current = AsyncMock(return_value=current(51))
+        self.control.exchange = AsyncMock(return_value=verified("030733FFFF00", 0x3446))
+        result = await self.control.delete_preset(51, confirm_destructive=True)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["inventory_verified"])
+
+    async def test_delete_still_present_afterward_is_not_verified(self):
+        before = [{"preset_id": 51, "genre": 0, "name": "Copy"}]
+        self.control.inventory = AsyncMock(side_effect=[before, before])
+        self.control.current = AsyncMock(return_value=current(51))
+        self.control.exchange = AsyncMock(return_value=verified("030733FFFF00", 0x3446))
+        result = await self.control.delete_preset(51, confirm_destructive=True)
+        self.assertFalse(result["inventory_verified"])
+        self.assertFalse(result["verified"])
+
+    async def test_factory_reset_and_discard_clear_a_matching_preview(self):
+        for method, reply in ((self.control.factory_reset_preset, "030201FFFF00"),
+                              (self.control.discard_edits, "030801FFFF00")):
+            with self.subTest(method=method.__name__):
+                self.control.remember(info(1, drive=40))
+                inventory = [{"preset_id": 1, "genre": 0, "name": "Clean"}]
+                self.control.inventory = AsyncMock(side_effect=[inventory, inventory])
+                self.control.current = AsyncMock(return_value=current(1))
+                self.control.exchange = AsyncMock(return_value=verified(reply, 0x3446))
+                result = await method(1, confirm_destructive=True)
+                self.assertTrue(result["verified"])
+                self.assertIsNone(self.control.preview)
+
     async def test_post_creation_inventory_failure_keeps_write_outcome(self):
         before = [{"preset_id": 1, "genre": 0, "name": "Clean"}]
         self.control.inventory = AsyncMock(side_effect=[before, ValueError("Inventory read failed")])

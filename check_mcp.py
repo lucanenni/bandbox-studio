@@ -84,10 +84,11 @@ async def main():
             reads = {"bandbox_inspect", "bandbox_read_state", "bandbox_list_presets", "bandbox_read_current_preset"}
             readonly = reads | {"bandbox_prepare_drive_change", "bandbox_effect_catalog",
                                 "bandbox_list_controls", "bandbox_read_tool", "bandbox_read_preset"}
-            writes = {"bandbox_apply_drive_change", "bandbox_set_tool", "bandbox_control_looper", "bandbox_set_mixer_volume", "bandbox_select_preset",
+            writes = {"bandbox_apply_drive_change", "bandbox_set_tool", "bandbox_control_looper", "bandbox_set_mixer_volume", "bandbox_set_pickup_type", "bandbox_set_stem_channel", "bandbox_select_preset",
                       "bandbox_create_preset", "bandbox_save_as", "bandbox_save_user_preset",
                       "bandbox_rename_preset", "bandbox_set_effect_parameter",
-                      "bandbox_set_effect_model", "bandbox_set_effect_active"}
+                      "bandbox_set_effect_model", "bandbox_set_effect_active",
+                      "bandbox_factory_reset_preset", "bandbox_delete_preset", "bandbox_discard_edits"}
             assert names == readonly | writes, names
             assert all(t.annotations.readOnlyHint == (t.name in readonly) for t in tools.tools)
             output = {"server": init.serverInfo.model_dump(), "tools": sorted(names), "results": {}}

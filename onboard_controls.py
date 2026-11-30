@@ -52,6 +52,10 @@ SUPPORTED_FEATURES = {
     11: "three_level_guitar_gain", 12: "ai_track_type_bass", 13: "output_pc",
     14: "aux_out_setting",
 }
+DI_OUTPUT_LOCATIONS = {"phone": 0, "flash_drive": 1, "computer": 2}
+PICKUP_TYPES = {"single_coil": 0, "active": 1, "passive_humbucker": 2}
+ACTIVE_AUDIO_SOURCES = {0: "none", 1: "bluetooth", 2: "aux", 3: "usb_drive", 7: "computer"}
+STEM_CHANNEL_TYPES = {"off": 0, "guitar": 1, "vocals": 2, "drums": 3}
 
 # Only IV5Read / IV5WriteRead features appear in ordinary GET builders.
 _READ_FEATURES = {
@@ -64,16 +68,43 @@ _READ_FEATURES = {
     "looper_position_ms": 0x3146, "looper_bars": 0x3147,
     "looper_layer_count": 0x3148, "looper_estimated_duration_ms": 0x314A,
     "looper_time_left_ms": 0x314B, "supported_features": 0x3805,
+    # Added from examining the independent, MIT-licensed bandbox-stagehand
+    # project's hardware-observed BLE captures of a Trio (not yet confirmed
+    # against our own hardware -- see docs/protocol.md).
+    "music_source_volume": 0x2D42, "music_source_muted": 0x2D41,
+    "pitch_shift": 0x30C1, "di_output_location": 0x3180, "di_direct_monitor": 0x3187,
+    "usb_status": 0x200A, "active_audio_source": 0x0BA1,
+    "mic1_delay": 0x0C09, "mic1_reverb": 0x0C0A, "mic1_sensitivity": 0x0C0C,
+    "mic2_delay": 0x0C0D, "mic2_reverb": 0x0C0E, "mic2_sensitivity": 0x0C10,
+    "stem_ai_enabled": 0x3085, "stem_karaoke_enabled": 0x3080,
 }
-_BOOL_CONTROLS = {"drum_enabled", "metronome_enabled", "tuner_enabled", "tuner_chromatic"}
+_BOOL_CONTROLS = {"drum_enabled", "metronome_enabled", "tuner_enabled", "tuner_chromatic",
+                  "di_direct_monitor", "stem_ai_enabled", "stem_karaoke_enabled"}
 _ENUM_CONTROLS = {
     "drum_pattern": DRUM_PATTERNS, "metronome_meter": METRONOME_METERS,
     "tuner_mode": TUNER_MODES, "tuner_instrument": TUNER_INSTRUMENTS,
     "tuner_tuning": TUNER_TUNINGS, "looper_playback": LOOPER_PLAYBACK,
+    "di_output_location": DI_OUTPUT_LOCATIONS,
 }
 _BPM_CONTROLS = {"drum_bpm", "metronome_bpm"}
-SETTABLE_CONTROLS = tuple(sorted(_BOOL_CONTROLS | _ENUM_CONTROLS.keys() | _BPM_CONTROLS | {"tuner_reference_hz"}))
-READABLE_CONTROLS = tuple(sorted(_READ_FEATURES.keys() | {"channel_input", "channel_volume", "master_volume", "page_in_use"}))
+# Plain single-byte ranges, confirmed on a Trio by examining bandbox-stagehand
+# (0-32 knob steps for the music source; 0-12 for the mic Delay/Reverb knobs).
+_RANGE_CONTROLS = {
+    "music_source_volume": (0, 32), "mic1_delay": (0, 12), "mic1_reverb": (0, 12),
+    "mic2_delay": (0, 12), "mic2_reverb": (0, 12),
+}
+# Signed semitones; only -3..+3 was exercised in that project's capture, which
+# noted the app's picker may allow up to +-5 -- unconfirmed, so not assumed here.
+_SIGNED_CONTROLS = {"pitch_shift": (-3, 3)}
+# music_source_muted, usb_status, and active_audio_source are read-only: the
+# official app is reported to never write them for this amp either.
+SETTABLE_CONTROLS = tuple(sorted(_BOOL_CONTROLS | _ENUM_CONTROLS.keys() | _BPM_CONTROLS
+                                 | _RANGE_CONTROLS.keys() | _SIGNED_CONTROLS.keys()
+                                 | {"tuner_reference_hz"}))
+READABLE_CONTROLS = tuple(sorted(_READ_FEATURES.keys() | {
+    "channel_input", "channel_volume", "master_volume", "page_in_use",
+    "pickup_type", "favorite_presets", "stem_channel_type", "stem_channel_volume",
+}))
 
 
 def describe_controls() -> dict:
@@ -95,12 +126,29 @@ def describe_controls() -> dict:
             schema = {"type": "integer", "minimum": 30, "maximum": 240, "unit": "bpm"}
         elif name in _ENUM_CONTROLS:
             schema = {"type": "string", "enum": list(_ENUM_CONTROLS[name])}
+        elif name in _RANGE_CONTROLS:
+            low, high = _RANGE_CONTROLS[name]
+            schema = {"type": "integer", "minimum": low, "maximum": high}
+        elif name in _SIGNED_CONTROLS:
+            low, high = _SIGNED_CONTROLS[name]
+            schema = {"type": "integer", "minimum": low, "maximum": high, "unit": "semitones",
+                      "note": "confirmed range only; the app's picker may allow more"}
         else:
             schema = {"type": "number", "minimum": 420.0, "maximum": 460.0,
                       "multipleOf": 0.1, "unit": "Hz", "wire_scale": "integer tenths of Hz"}
         settable[name] = {"value": schema, "feature": _READ_FEATURES[name], "setting_write": True}
         readable[name]["value_description"] = dict(schema)
     readonly_values = {
+        "music_source_muted": {"type": "boolean"},
+        "usb_status": {"type": "object", "fields": ["inserted", "source_raw"],
+                       "note": "source_raw meaning beyond computer(7)/flash_drive(3) is unconfirmed"},
+        "active_audio_source": {"type": "integer", "known_values": dict(ACTIVE_AUDIO_SOURCES)},
+        "mic1_sensitivity": {"type": "number", "unit": "not_verified"},
+        "mic2_sensitivity": {"type": "number", "unit": "not_verified"},
+        "pickup_type": {"type": "string", "enum": list(PICKUP_TYPES)},
+        "favorite_presets": {"type": "array", "items": "preset_id"},
+        "stem_channel_type": {"type": "string", "enum": list(STEM_CHANNEL_TYPES)},
+        "stem_channel_volume": {"type": "integer", "minimum": 0, "maximum": 32},
         "looper_recording_state": {"type": "integer", "known_values": dict(LOOPER_RECORDING)},
         "looper_signal_interval": {"type": "integer", "unit": "not_verified", "wire_bits": 16},
         "looper_recorded_length": {"type": "integer", "unit": "ms", "wire_bits": 16},
@@ -124,13 +172,25 @@ def describe_controls() -> dict:
     readable["channel_volume"]["arguments"]["input_type"] = {"type": "string", "enum": list(INPUT_TYPES), "required": True}
     readable["page_in_use"]["arguments"]["page"] = {"type": "string", "enum": list(PAGES), "required": True}
     readable["master_volume"]["scope"] = {"channel": 0, "input_type": "unknown"}
+    readable["pickup_type"]["arguments"]["channel"] = {"type": "integer", "enum": [1, 3], "required": True}
+    readable["stem_channel_type"]["arguments"]["channel"] = {"type": "integer", "enum": [1, 2], "required": True}
+    readable["stem_channel_volume"]["arguments"]["channel"] = {"type": "integer", "enum": [1, 2, 3], "required": True}
     for name, query_feature, response_feature in (
         ("channel_input", 0x3400, 0x3401), ("channel_volume", 0x3405, 0x3406),
         ("master_volume", 0x3405, 0x3406), ("page_in_use", 0x3803, 0x3804),
+        ("pickup_type", 0x3402, 0x3403), ("favorite_presets", 0x3448, 0x3449),
+        ("stem_channel_type", 0x3083, 0x3081), ("stem_channel_volume", 0x3084, 0x3082),
     ):
         readable[name].update(feature=query_feature, response_feature=response_feature)
     return {
-        "source": "JBL One 2.7.9 APK; check actual device capabilities before use",
+        "source": "JBL One 2.7.9 APK; check actual device capabilities before use. "
+                  "music_source_volume, music_source_muted, pitch_shift, "
+                  "di_output_location, di_direct_monitor, usb_status, "
+                  "active_audio_source, mic1/mic2 delay/reverb/sensitivity, "
+                  "pickup_type, and favorite_presets come from examining the "
+                  "independent, MIT-licensed bandbox-stagehand project's "
+                  "hardware captures of a Trio, not yet confirmed on our own "
+                  "hardware -- see docs/protocol.md.",
         "readable_controls": readable,
         "settable_controls": settable,
         "limitations": [
@@ -188,6 +248,28 @@ def build_read(control: str, *, channel: int | None = None,
             raise ValueError("page_in_use does not accept channel or input_type")
         func = _enum_value(page, PAGES, "page")
         return _request("read_page_in_use", 2, 0x3803, 0x3804, False, bytes([func]))
+    if control == "favorite_presets":
+        if any(arg is not None for arg in (channel, input_type, page)):
+            raise ValueError("favorite_presets does not accept channel, input_type, or page")
+        return _request("read_favorite_presets", 2, 0x3448, 0x3449, False, b"\x03")
+    if control == "pickup_type":
+        if input_type is not None or page is not None:
+            raise ValueError("pickup_type does not accept input_type or page")
+        if channel not in (1, 3):
+            raise ValueError("pickup_type channel must be 1 or 3 (guitar channels)")
+        return _request("read_pickup_type", 2, 0x3402, 0x3403, False, bytes([channel]))
+    if control == "stem_channel_type":
+        if input_type is not None or page is not None:
+            raise ValueError("stem_channel_type does not accept input_type or page")
+        if channel not in (1, 2):
+            raise ValueError("stem_channel_type channel must be 1 or 2")
+        return _request("read_stem_channel_type", 2, 0x3083, 0x3081, False, bytes([channel]))
+    if control == "stem_channel_volume":
+        if input_type is not None or page is not None:
+            raise ValueError("stem_channel_volume does not accept input_type or page")
+        if channel not in (1, 2, 3):
+            raise ValueError("stem_channel_volume channel must be 1, 2, or 3 (3 = Others)")
+        return _request("read_stem_channel_volume", 2, 0x3084, 0x3082, False, bytes([channel]))
     if page is not None:
         raise ValueError("channel reads do not accept page")
     ch = _integer(channel, 1, 4, "channel")
@@ -217,6 +299,12 @@ def build_set(control: str, value) -> dict:
         encoded = bytes([_integer(value, 30, 240, "BPM")])
     elif control in _ENUM_CONTROLS:
         encoded = bytes([_enum_value(value, _ENUM_CONTROLS[control], control)])
+    elif control in _RANGE_CONTROLS:
+        low, high = _RANGE_CONTROLS[control]
+        encoded = bytes([_integer(value, low, high, control)])
+    elif control in _SIGNED_CONTROLS:
+        low, high = _SIGNED_CONTROLS[control]
+        encoded = struct.pack("<b", _integer(value, low, high, control))
     else:
         if type(value) not in (int, float, Decimal):
             raise ValueError("tuner reference must be numeric Hz")
@@ -230,6 +318,45 @@ def build_set(control: str, value) -> dict:
             raise ValueError("invalid tuner reference") from exc
     feature = _READ_FEATURES[control]
     return _request(f"set_{control}", 2, feature, feature, True, encoded)
+
+
+# Settable but channel-scoped, so it does not fit build_set's single-value
+# signature (mirrors mixer_controls.py's separate channel-scoped builder).
+def build_set_pickup_type(channel: int, pickup_type: str) -> dict:
+    """Select a guitar input's pickup type; a direct choice, no baseline read.
+
+    From examining bandbox-stagehand's hardware captures of a Trio -- not yet
+    confirmed on our own hardware. Only guitar channels (1 or 3) have one.
+    """
+    if channel not in (1, 3):
+        raise ValueError("pickup_type channel must be 1 or 3 (guitar channels)")
+    kind = _enum_value(pickup_type, PICKUP_TYPES, "pickup_type")
+    return _request("set_pickup_type", 2, 0x3403, 0x3403, True, bytes([channel, kind]))
+
+
+def build_set_stem_channel_type(channel: int, stem_type: str) -> dict:
+    """Select a STEM AI channel's source (channel 1 or 2 only); a direct choice.
+
+    From examining bandbox-stagehand's hardware captures of a Trio -- not yet
+    confirmed on our own hardware. Only one channel may hold a given type at
+    once; the device is expected to move it off the other channel itself.
+    """
+    if channel not in (1, 2):
+        raise ValueError("stem_channel_type channel must be 1 or 2")
+    kind = _enum_value(stem_type, STEM_CHANNEL_TYPES, "stem_type")
+    return _request("set_stem_channel_type", 2, 0x3081, 0x3081, True, bytes([channel, kind]))
+
+
+def build_set_stem_channel_volume(channel: int, level: int) -> dict:
+    """Set a STEM AI channel's volume in raw steps 0..32 (channel 3 = Others).
+
+    From examining bandbox-stagehand's hardware captures of a Trio -- not yet
+    confirmed on our own hardware.
+    """
+    if channel not in (1, 2, 3):
+        raise ValueError("stem_channel_volume channel must be 1, 2, or 3 (3 = Others)")
+    level = _integer(level, 0, 32, "level")
+    return _request("set_stem_channel_volume", 2, 0x3082, 0x3082, True, bytes([channel, level]))
 
 
 def _length(value: bytes, expected: int) -> None:
@@ -270,6 +397,62 @@ def decode_response(feature: int, value: bytes) -> dict:
     elif control in _BPM_CONTROLS:
         _length(value, 1)
         result.update(value=value[0], unit="bpm", within_ui_range=30 <= value[0] <= 240)
+    elif control in _RANGE_CONTROLS:
+        _length(value, 1)
+        low, high = _RANGE_CONTROLS[control]
+        result.update(value=value[0], within_ui_range=low <= value[0] <= high)
+    elif control in _SIGNED_CONTROLS:
+        _length(value, 1)
+        low, high = _SIGNED_CONTROLS[control]
+        signed = struct.unpack("<b", value)[0]
+        result.update(value=signed, unit="semitones", within_confirmed_range=low <= signed <= high)
+    elif feature == 0x2D41:
+        _length(value, 1)
+        result["value"] = _bool(value[0])
+    elif feature == 0x30C0:
+        # EVENT-only (see docs/protocol.md): no GET was confirmed for this
+        # feature, so it has no "control" name and is not in READABLE_CONTROLS.
+        _length(value, 1)
+        result["value"] = _bool(value[0])
+    elif feature == 0x200A:
+        _length(value, 1)
+        result.update(inserted=bool(value[0] & 0x80), source_raw=value[0] & 0x7F)
+    elif feature == 0x0BA1:
+        _length(value, 1)
+        result.update(value=value[0], name=ACTIVE_AUDIO_SOURCES.get(value[0]))
+    elif feature == 0x31C3:
+        # Decode-only: examining bandbox-stagehand found no working GET for
+        # this feature ("SET 0x31C2 = ch is accepted but sends no event; no
+        # way found to read it on connect"), so there is no verified
+        # request/response round trip to build a guarded setter on -- this
+        # only interprets an EVENT that arrives on its own (e.g. a knob
+        # turned by hand). Not in _READ_FEATURES/READABLE_CONTROLS, and no
+        # build_set path is offered; not yet confirmed on our own hardware.
+        _length(value, 14)
+        bass, mid, treble = struct.unpack("<fff", value[2:])
+        if not all(math.isfinite(n) for n in (bass, mid, treble)):
+            raise ValueError("non-finite mic/line EQ")
+        result.update(channel=value[0], input_type=value[1], input_type_name=_name(INPUT_TYPES, value[1]),
+                      bass_db=bass, mid_db=mid, treble_db=treble, unit="dB_unverified")
+    elif feature in (0x0C0C, 0x0C10):
+        _length(value, 4)
+        number = struct.unpack("<f", value)[0]
+        if not math.isfinite(number):
+            raise ValueError("non-finite mic sensitivity")
+        result.update(value=number, unit="not_verified")
+    elif feature == 0x3403:
+        _length(value, 2)
+        result.update(channel=value[0], value=value[1], name=_name(PICKUP_TYPES, value[1]))
+    elif feature == 0x3081:
+        _length(value, 2)
+        result.update(channel=value[0], value=value[1], name=_name(STEM_CHANNEL_TYPES, value[1]))
+    elif feature == 0x3082:
+        _length(value, 2)
+        result.update(channel=value[0], value=value[1], within_ui_range=0 <= value[1] <= 32)
+    elif feature == 0x3449:
+        if len(value) < 2 or len(value) != 2 + value[1]:
+            raise ValueError("favorite_presets reply length does not match its count byte")
+        result.update(count=value[1], preset_ids=list(value[2:]))
     elif feature == 0x3103:
         _length(value, 2)
         raw = int.from_bytes(value, "little")
@@ -327,11 +510,15 @@ def response_matches(request: dict, feature: int, value: bytes) -> bool:
             return False
         decode_response(feature, value)
         if request["setting_write"] is True:
-            return request["action"] in {f"set_{name}" for name in SETTABLE_CONTROLS} and value == bytes.fromhex(request["value_hex"])
+            settable_actions = ({f"set_{name}" for name in SETTABLE_CONTROLS}
+                                | {"set_pickup_type", "set_stem_channel_type", "set_stem_channel_volume"})
+            return request["action"] in settable_actions and value == bytes.fromhex(request["value_hex"])
         if request["setting_write"] is not False:
             return False
         action = request["action"]
-        if action in ("read_channel_input", "read_channel_volume", "read_master_volume", "read_page_in_use"):
+        if action in ("read_channel_input", "read_channel_volume", "read_master_volume", "read_page_in_use",
+                      "read_pickup_type", "read_favorite_presets",
+                      "read_stem_channel_type", "read_stem_channel_volume"):
             return request["command"] == 2 and value.startswith(bytes.fromhex(request["value_hex"]))
         return (request["command"] == 1 and action.startswith("read_")
                 and _READ_FEATURES.get(action[5:]) == feature == request["feature"])

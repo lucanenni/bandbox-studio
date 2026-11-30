@@ -45,7 +45,7 @@ Preserve these boundaries:
 - No setting writes on startup, page load, catalog access, or ordinary reads.
 - No automatic write retries or automatic rollback after an uncertain result.
 - No use of saved preset details as proof of unsaved live settings.
-- No firmware, reset, deletion, raw-write, or loop-discard paths.
+- No firmware, raw-write, or loop-discard paths. Preset factory-reset, deletion, and unsaved-edit discard are irreversible exceptions: each requires an explicit confirmation step beyond invoking the action (see docs/protocol.md), and no caller may set that confirmation on its own judgement.
 - No loss of existing loops when testing recording controls.
 - Matching response content is required; an acknowledgement alone is insufficient.
 - GUI and MCP mutations must share the same lease and preview-invalidation mechanism.

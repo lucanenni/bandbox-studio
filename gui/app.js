@@ -136,6 +136,9 @@ function renderHeader() {
   $('#copy-preset').dataset.disabled = String(!native || !isCurrent);
   $('#rename-preset').dataset.disabled = String(!preset || preset.preset_id < 51 || !isCurrent);
   $('#save-as').dataset.disabled = String(!canEdit());
+  $('#factory-reset-preset').dataset.disabled = String(!preset || preset.preset_id >= 51 || !isCurrent);
+  $('#delete-preset').dataset.disabled = String(!preset || preset.preset_id < 51 || !isCurrent);
+  $('#discard-edits').dataset.disabled = String(!preset || !isCurrent || !ui.state.dirty);
   const status = $('#edit-status');
   status.textContent = draftCount() ? `${draftCount()} unapplied ${draftCount() === 1 ? 'edit' : 'edits'}` : ui.state.dirty ? 'Changes not saved' : canEdit() ? 'Sound loaded' : 'Saved settings';
   status.className = `edit-status${ui.state.dirty || draftCount() ? ' dirty' : ''}`;
@@ -293,6 +296,24 @@ $('#new-preset').addEventListener('click', () => openPresetDialog('create_preset
 $('#copy-preset').addEventListener('click', () => openPresetDialog('create_preset'));
 $('#save-as').addEventListener('click', () => openPresetDialog('save_as'));
 $('#rename-preset').addEventListener('click', () => openPresetDialog('rename_preset'));
+$('#factory-reset-preset').addEventListener('click', () => {
+  $('#preset-menu-items').hidden = true;
+  const preset = current();
+  if (!preset || !window.confirm(`Reset "${preset.name}" to its factory defaults? Any saved edits to this factory preset are permanently lost. This cannot be undone.`)) return;
+  eventRun('Resetting to factory defaults…', () => send('factory_reset_preset', { preset_id: preset.preset_id, confirm_destructive: true }), 'Preset reset to its factory defaults.');
+});
+$('#delete-preset').addEventListener('click', () => {
+  $('#preset-menu-items').hidden = true;
+  const preset = current();
+  if (!preset || !window.confirm(`Permanently delete "${preset.name}"? This cannot be undone.`)) return;
+  eventRun('Deleting preset…', () => send('delete_preset', { preset_id: preset.preset_id, confirm_destructive: true }), 'Preset deleted.');
+});
+$('#discard-edits').addEventListener('click', () => {
+  $('#preset-menu-items').hidden = true;
+  const preset = current();
+  if (!preset || !window.confirm(`Discard your unsaved edits to "${preset.name}"? This reverts to its last saved sound and cannot be undone.`)) return;
+  eventRun('Discarding unsaved edits…', () => send('discard_edits', { preset_id: preset.preset_id, confirm_destructive: true }), 'Unsaved edits discarded.');
+});
 $('#preset-menu').addEventListener('click', () => {
   const menu = $('#preset-menu-items');
   menu.hidden = !menu.hidden;

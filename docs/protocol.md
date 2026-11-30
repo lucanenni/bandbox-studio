@@ -303,6 +303,28 @@ Command `1` carries GET responses, command `2` carries requests that include bot
 
 `onboard_controls.py` defines the actual supported subsets, ranges, and reply decoders. `effect_catalog.json` defines 44 models and their UI parameter ranges. `ControlRequest.swift` provides a separate native request allowlist.
 
+## Additional controls from examining bandbox-stagehand (not yet verified on our hardware)
+
+[bandbox-stagehand](https://github.com/glebb/bandbox-stagehand) is an independent, MIT-licensed project that documented a Trio's BLE command set from its own hardware captures (see THIRD_PARTY_NOTICES.md). The following `onboard_controls.py` controls were added by examining that documentation, matching its wire layouts; none have been exercised against this project's own Trio or Solo yet -- treat every range and unit below as a hypothesis to confirm, the same way the rest of this document flags unverified values.
+
+| Control | Feature(s) | Notes |
+| --- | --- | --- |
+| `music_source_volume` / `music_source_muted` | `0x2D42` / `0x2D41` | The Bluetooth/USB/AUX playback level, 0..32 like the mixer; separate from `master_volume`. Mute is read-only -- the official app reportedly never writes it either |
+| `pitch_shift` / (EVENT-only `0x30C0`) | `0x30C1` | Signed semitones; only -3..+3 was exercised in that project's capture, which noted the app's picker may allow more -- unconfirmed, so this repo only accepts the confirmed range |
+| `di_output_location` / `di_direct_monitor` | `0x3180` / `0x3187` | Where recordings/monitoring go (`phone`/`flash_drive`/`computer`) and whether the amp keeps playing its inputs out loud while routed to a computer. A `0x3407` silent-practice mode is also described but gated behind a capability bit that project's own Trio didn't advertise, so it's not implemented here pending confirmation that ours does |
+| `usb_status` / `active_audio_source` | `0x200A` / `0x0BA1` | Read-only device-reported status; unknown bits/values stay visible rather than being guessed at |
+| `mic1_delay` / `mic1_reverb` / `mic1_sensitivity`, `mic2_*` | `0x0C09`/`0x0C0A`/`0x0C0C`, `0x0C0D`/`0x0C0E`/`0x0C10` | Per-channel mic Delay/Reverb knobs (0..12) and a third read-only float32 whose calibrated unit is unverified; sensitivity has no setter |
+| `pickup_type` (read via `bandbox_read_tool`, written via `bandbox_set_pickup_type`) | `0x3402`/`0x3403` | Guitar channels only (1 or 3); channel 2 has no guitar input |
+| `stem_channel_type` / `stem_channel_volume` (written via `bandbox_set_stem_channel`), `stem_ai_enabled`, `stem_karaoke_enabled` | `0x3081`/`0x3082`/`0x3085`/`0x3080` | STEM AI separation. Channel type is scoped to channels 1-2; volume additionally accepts channel 3 ("Others") |
+| `favorite_presets` | `0x3448`/`0x3449` | The hardware preset buttons' tone list, read-only |
+| mic/line EQ (decode only, no control name) | `0x31C3` | Bass/Mid/Treble in dB per channel+input. That project found no working GET for it, so there is no verified read-back to guard a setter on; this repo only decodes an EVENT that arrives on its own and does not expose a write path |
+| `preset_controls.factory_reset` / `.delete` / `.discard` (MCP: `bandbox_factory_reset_preset`, `bandbox_delete_preset`, `bandbox_discard_edits`; GUI: the preset menu's "Reset to factory defaults" / "Delete preset" / "Discard unsaved edits"; CLI: `tools/bandbox_ctl.py preset-op`) | `0x3446` ops `02`/`07`/`08` | Irreversible on the device, no undo. `factory_reset` only applies to factory presets (ID<51); `delete` only to user presets (ID51+); `discard` to any ID. Every caller (MCP, GUI, CLI) requires an explicit confirmation step beyond just invoking the action -- `confirm_destructive=True` for MCP/GUI (only after the user has confirmed that specific action; an agent must never set it on its own judgement), `--confirm` for the CLI, and the GUI also shows a native browser confirm dialog first |
+
+Not added from that project's findings:
+- Master/channel volume (`0x3406`) is not new -- it was already implemented in `mixer_controls.py` and confirmed on both a Trio and a Solo well before this section existed (see "BandBox Solo" above); it was never actually unreachable.
+
+An earlier version of this section said factory_reset/delete/discard were deliberately excluded as a safety boundary, citing this server's MCP instructions and a test asserting `"delete"` was rejected. That boundary was a project decision, not a protocol or device limitation, and it has since been revisited: the three operations are now implemented (above), gated by the confirmation step described there instead of being unavailable outright.
+
 ## Tuner session
 
 Found by examining JBL One 2.1.16 (`TunerViewModel`, `V5GattSession`) and tested on a Trio from an ESP32-S3 BLE central (the `chocolate-plus` bridge). Writing `0x3100 = 1` alone is acknowledged but does nothing: the amp reads back 0 and sends no measurements. The app does this instead:

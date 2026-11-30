@@ -22,6 +22,7 @@ ACTIONS = frozenset({
     "refresh", "select_preset", "create_preset", "rename_preset", "save_as",
     "save_user_preset", "set_effect_parameter", "set_effect_model",
     "set_effect_active", "read_tool", "set_tool", "set_mixer_volume", "control_looper",
+    "factory_reset_preset", "delete_preset", "discard_edits",
 })
 EFFECT_ACTIONS = frozenset({"set_effect_parameter", "set_effect_model", "set_effect_active"})
 READ_ACTIONS = frozenset({"refresh", "read_tool"})
@@ -278,6 +279,17 @@ class Panel:
             if self.state["current"] and self.state["current"]["preset_id"] == arguments["preset_id"]:
                 self.state["current"]["name"] = arguments["name"]
             self.state["message"] = "Preset renamed and verified."
+        elif action == "delete_preset":
+            if self.state["current"] and self.state["current"]["preset_id"] == arguments["preset_id"]:
+                self.state.update(current=None, dirty=False, editable=False, view_role="saved")
+            self.state["message"] = "Preset deleted."
+        elif action in ("factory_reset_preset", "discard_edits"):
+            # The sound itself changed on the amp; this repo keeps no baseline
+            # to show it from, so the saved view is now stale until reread.
+            if self.state["current"] and self.state["current"]["preset_id"] == arguments["preset_id"]:
+                self.state.update(dirty=False, editable=False, view_role="saved")
+            self.state["message"] = ("Preset reset to its factory defaults." if action == "factory_reset_preset"
+                                     else "Unsaved edits discarded.") + " Press refresh to see the current sound."
         else:
             self.state["message"] = "Amp response verified."
         return result

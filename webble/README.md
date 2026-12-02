@@ -1,10 +1,11 @@
-# webble — Web Bluetooth proof of concept
+# webble — Web Bluetooth Control Center
 
-Experiment (branch `web-bluetooth`): can the whole control panel run
-client-side, with no Swift helper and no backend process, using the Web
-Bluetooth API?
+**Live:** https://lucanenni.github.io/bandbox-studio/webble/
 
-**Scope of this PoC**: connect, preset select (27 factory presets),
+The whole control panel running client-side, with no Swift helper and
+no backend process, using the Web Bluetooth API.
+
+**Scope**: connect, preset select (27 factory presets),
 the full looper command set, effects (model/bypass/parameter),
 mixer (volume read/write), and preset save/duplicate/rename. All of
 `controls.py`'s request builders are now ported. The guitar-path channel
@@ -26,9 +27,11 @@ but its effect on the amp hasn't been confirmed yet.
 
 ## Run it
 
-Needs **Chrome, Edge, or Opera** — Safari and every iOS browser do not
-implement Web Bluetooth at all (Apple has no plans to). Needs a secure
-context: serve over `http://localhost`, not `file://`.
+Just open the [live version](https://lucanenni.github.io/bandbox-studio/webble/)
+in **Chrome, Edge, or Opera** — Safari and every iOS browser do not
+implement Web Bluetooth at all (Apple has no plans to). To run it locally
+instead, it still needs a secure context: serve over `http://localhost`,
+not `file://`.
 
 ```bash
 cd webble
@@ -61,18 +64,13 @@ browser's own chooser UI, not raw scan results.
 - `effect_catalog.json` — effect model/parameter metadata, read by
   `app/bb-effects.js` to render per-slot controls.
 
-## If this works out
+## Possible next steps
 
-The plan for feature parity with the native GUI:
-
-1. ~~Port the rest of `controls.py`'s request builders (effects, mixer,
-   save/duplicate/rename) to this same JS client.~~ Done — pending hardware
-   validation of everything except preset select/looper.
-2. Decide whether `gui_server.py` stays as a plain static file server (it
+1. Decide whether `gui_server.py` stays as a plain static file server (it
    would no longer need to talk to any Swift helper — just serve
    `gui/index.html` and friends) or whether the static files move here and
    the Starlette backend goes away entirely for the GUI.
-3. The **MCP server** is a separate concern: it runs as a local process via
+2. The **MCP server** is a separate concern: it runs as a local process via
    stdio, not in a browser, so Web Bluetooth doesn't help it. Making it
    cross-platform too would mean swapping the Swift helper for `bleak`
    (already proven to work against this exact device in

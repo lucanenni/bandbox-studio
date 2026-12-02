@@ -4,6 +4,8 @@ An unofficial local control panel and MCP server for the **JBL BandBox Trio**, r
 
 **Experimental: tested with one BandBox Trio.** This project is independent of JBL and Harman. Some controls have been verified on hardware; others are implemented from protocol research and covered by offline tests. See [validation status](#validation-status).
 
+**Try it live, no install:** [BandBox Control Center](https://lucanenni.github.io/bandbox-studio/webble/) — runs entirely in the browser via Web Bluetooth (Chrome, Edge, or Opera; see [webble/](webble/)).
+
 ## What it does
 
 | Area | Controls |

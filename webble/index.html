@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BandBox Control Center</title>
+<link rel="stylesheet" href="app/styles.css">
+</head>
+<body>
+
+<header id="appHeader">
+  <bb-topbar id="topbar"></bb-topbar>
+  <nav id="tabs"></nav>
+</header>
+
+<p class="hint" id="debugNotice"></p>
+
+<main>
+  <div class="zone zone-presets">
+    <section id="panel-presets"><bb-presets></bb-presets></section>
+    <section id="panel-destructive"><bb-destructive></bb-destructive></section>
+  </div>
+  <div class="zone zone-effects">
+    <section id="panel-effects"><bb-effects></bb-effects></section>
+  </div>
+  <div class="zone zone-performance">
+    <section id="panel-looper"><bb-looper></bb-looper></section>
+    <section id="panel-tuner"><bb-tuner></bb-tuner></section>
+  </div>
+  <div class="zone zone-general">
+    <section id="panel-mixer"><bb-mixer></bb-mixer></section>
+    <section id="panel-onboard"><bb-onboard></bb-onboard></section>
+  </div>
+</main>
+
+<bb-log></bb-log>
+
+<script src="bandbox-ble.js"></script>
+<script src="app/i18n.js"></script>
+<script src="app/store.js"></script>
+<script src="app/bb-log.js"></script>
+<script src="app/bb-topbar.js"></script>
+<script src="app/bb-presets.js"></script>
+<script src="app/bb-effects.js"></script>
+<script src="app/bb-mixer.js"></script>
+<script src="app/bb-looper.js"></script>
+<script src="app/bb-tuner.js"></script>
+<script src="app/bb-onboard.js"></script>
+<script src="app/bb-destructive.js"></script>
+<script>
+document.documentElement.lang = getLang();
+document.getElementById("debugNotice").innerHTML =
+  t("app.debugNotice", { link: '<a href="debug.html">debug.html</a>' });
+
+document.getElementById("tabs").innerHTML = [
+  ["panel-presets", "nav.presets"], ["panel-effects", "nav.effects"], ["panel-mixer", "nav.mixer"],
+  ["panel-looper", "nav.looper"], ["panel-tuner", "nav.tuner"], ["panel-onboard", "nav.onboard"],
+  ["panel-destructive", "nav.destructive"],
+].map(([id, key]) => `<a href="#${id}">${t(key)}</a>`).join("");
+</script>
+</body>
+</html>

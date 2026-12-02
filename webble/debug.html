@@ -1,0 +1,1031 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BandBox — low-level debug page</title>
+<style>
+  body { font: 14px/1.4 -apple-system, system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  button { font-size: 14px; padding: 0.4rem 0.8rem; margin: 0.15rem; cursor: pointer; }
+  button:disabled, select:disabled, input:disabled { opacity: 0.4; cursor: default; }
+  h2 { margin-top: 2rem; font-size: 1rem; border-bottom: 1px solid #ccc; padding-bottom: 0.3rem; }
+  #status { font-weight: 600; }
+  #log { background: #111; color: #0f0; font-family: ui-monospace, monospace; font-size: 12px;
+         padding: 0.6rem; height: 220px; overflow-y: auto; white-space: pre-wrap; border-radius: 6px; }
+  .row { display: flex; gap: 0.3rem; flex-wrap: wrap; align-items: center; }
+  .warn { color: #a00; font-size: 13px; }
+  .unverified { color: #a60; font-size: 13px; }
+  .slot { border: 1px solid #ddd; border-radius: 6px; padding: 0.5rem; margin: 0.4rem 0; }
+  .slot h3 { margin: 0 0 0.3rem; font-size: 0.9rem; }
+  .param-row { display: flex; align-items: center; gap: 0.4rem; margin: 0.15rem 0; }
+  .param-row label { width: 140px; font-size: 12px; }
+  .param-row input[type=range] { flex: 1; }
+  .param-row output { width: 42px; text-align: right; font-size: 12px; }
+  .tuner-gauge { display: flex; flex-direction: column; align-items: center; gap: 0.3rem;
+                 padding: 1rem; background: #181818; border-radius: 8px; max-width: 360px; }
+  .tuner-note { font-size: 3rem; font-weight: 700; color: #eee; line-height: 1; font-family: ui-monospace, monospace; }
+  .tuner-note.in-tune { color: #3c3; }
+  .tuner-freq { font-size: 0.85rem; color: #999; font-family: ui-monospace, monospace; }
+  .tuner-meter-track { position: relative; width: 100%; height: 28px; border-radius: 4px; overflow: hidden;
+    background: linear-gradient(to right, #822 0%, #a60 18%, #352 42%, #352 58%, #a60 82%, #822 100%); }
+  .tuner-meter-center-tick { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px;
+                              background: rgba(255,255,255,0.5); transform: translateX(-50%); }
+  .tuner-meter-needle { position: absolute; top: -4px; bottom: -4px; width: 3px; left: 50%;
+    background: #fff; border-radius: 2px; box-shadow: 0 0 5px rgba(0,0,0,0.7);
+    transform: translateX(-50%); transition: left 0.08s linear; }
+  .tuner-meter-needle.in-tune { background: #3c3; box-shadow: 0 0 6px #3c3; }
+  .tuner-meter-labels { display: flex; justify-content: space-between; width: 100%; font-size: 11px; color: #777; }
+  .looper-status { display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem;
+                    background: #181818; border-radius: 8px; max-width: 460px; }
+  .looper-node rect { fill: #262626; stroke: #444; stroke-width: 1.5; }
+  .looper-node text { fill: #aaa; font: 12px ui-monospace, monospace; text-anchor: middle; dominant-baseline: middle; }
+  .looper-node.active rect { fill: #243; stroke: #3c3; stroke-width: 2.5; }
+  .looper-node.active text { fill: #afa; font-weight: 700; }
+  .looper-edge { stroke: #555; stroke-width: 1.5; fill: none; marker-end: url(#looperArrow); }
+  .looper-edge.undo { stroke: #a60; stroke-dasharray: 4 3; }
+  .looper-edge-label { fill: #888; font: 10px ui-monospace, monospace; text-anchor: middle; }
+  .looper-meta { display: flex; justify-content: space-between; font-size: 12px; color: #999;
+                 font-family: ui-monospace, monospace; }
+  .looper-progress-track { width: 100%; height: 10px; border-radius: 5px; background: #2a2a2a; overflow: hidden; }
+  .looper-progress-fill { height: 100%; width: 0%; background: #3c3; transition: width 0.15s linear; }
+</style>
+</head>
+<body>
+
+<h1>BandBox Web Bluetooth <span class="unverified">(debug/test page)</span></h1>
+<p class="warn">Chrome / Edge / Opera only — Safari and all iOS browsers do not
+implement the Web Bluetooth API. Must be served over http://localhost or
+https (not opened as a local file://).</p>
+<p>Low-level, one-button-per-feature test page. For normal use see the
+<a href="index.html">BandBox Control Center</a>.</p>
+
+<div class="row">
+  <button id="connectBtn">Connect to BandBox</button>
+  <button id="connectAllBtn">Connect (show all nearby devices)</button>
+  <span id="status">disconnected</span>
+</div>
+<p class="warn">If the Solo doesn't show up under "Connect to BandBox" (it can advertise
+with no name), use "Connect (show all nearby devices)" and pick it by elimination —
+e.g. "Unknown or unnamed device".</p>
+
+<div class="row">
+  <button id="scanBtn">Scan by signal strength (experimental)</button>
+  <button id="scanStopBtn" disabled>Stop scan</button>
+</div>
+<p class="warn">Experimental Chrome-only API (requestLEScan). In practice it has never
+worked reliably on desktop Chrome (Windows/macOS/Linux) regardless of flags -- it mostly
+only works on ChromeOS and Android. If it errors out here, that's not something the
+chrome://flags/#enable-experimental-web-platform-features flag fixes; use "Connect (show
+all nearby devices)" above instead and pick the Solo by elimination.</p>
+<div id="scanList"></div>
+
+<div class="row">
+  <label>Amp: <select id="ampModel">
+    <option value="3">Trio (channel 3)</option>
+    <option value="1">Solo (channel 1)</option>
+  </select></label>
+</div>
+
+<h2>Preset</h2>
+<div class="row">
+  <button id="refreshPresetsBtn" disabled>Refresh preset list</button>
+  <span id="presetListStatus"></span>
+</div>
+<div class="row" id="presetButtons"></div>
+
+<h2>Looper</h2>
+<div class="row">
+  <button data-looper="start">Record start</button>
+  <button data-looper="stop">Record stop</button>
+  <button data-looper="undo">Undo</button>
+  <button data-looper="delete">Delete/clear</button>
+  <button data-looper="play">Play/resume</button>
+  <button data-looper="pause">Pause</button>
+</div>
+<div class="looper-status">
+  <svg viewBox="0 0 460 200" width="100%" style="max-width:460px">
+    <defs>
+      <marker id="looperArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#555"></path>
+      </marker>
+    </defs>
+    <path class="looper-edge" d="M115,100 L160,100"></path>
+    <text class="looper-edge-label" x="137" y="90">start</text>
+    <path class="looper-edge" d="M265,90 L325,45"></path>
+    <text class="looper-edge-label" x="300" y="60">stop</text>
+    <path class="looper-edge" d="M365,65 L365,135"></path>
+    <text class="looper-edge-label" x="345" y="100">pause</text>
+    <path class="looper-edge" d="M395,135 L395,65"></path>
+    <text class="looper-edge-label" x="420" y="100">play</text>
+    <path class="looper-edge undo" d="M215,125 C215,180 65,180 65,125"></path>
+    <text class="looper-edge-label" x="140" y="196">undo / delete</text>
+
+    <g class="looper-node" id="looperNode_empty">
+      <rect x="15" y="75" width="100" height="50" rx="6"></rect>
+      <text x="65" y="100">Empty</text>
+    </g>
+    <g class="looper-node" id="looperNode_recording">
+      <rect x="165" y="75" width="100" height="50" rx="6"></rect>
+      <text x="215" y="100">Recording</text>
+    </g>
+    <g class="looper-node" id="looperNode_playing">
+      <rect x="330" y="15" width="110" height="50" rx="6"></rect>
+      <text x="385" y="40">Playing</text>
+    </g>
+    <g class="looper-node" id="looperNode_paused">
+      <rect x="330" y="135" width="110" height="50" rx="6"></rect>
+      <text x="385" y="160">Paused</text>
+    </g>
+  </svg>
+  <div class="looper-meta">
+    <span id="looperLayers">&nbsp;</span>
+    <span id="looperRaw">&nbsp;</span>
+  </div>
+  <div class="looper-progress-track"><div class="looper-progress-fill" id="looperProgressFill"></div></div>
+</div>
+
+<h2>Effects <span class="unverified">(not yet verified on hardware)</span></h2>
+<div class="row">
+  <button id="readPresetBtn" disabled>Read current preset's effects</button>
+  <span id="presetReadStatus"></span>
+</div>
+<div id="slots"></div>
+
+<h2>Preset save / duplicate / rename <span class="unverified">(not yet verified on hardware)</span></h2>
+<p>These act on the currently <strong>selected</strong> preset (select it above first).</p>
+<div class="row">
+  <input id="opName" type="text" placeholder="name" style="flex:1" disabled>
+  <input id="opGenre" type="number" min="0" max="7" value="0" style="width:60px" disabled title="genre (0-7)">
+  <button id="duplicateBtn" disabled>Duplicate as new</button>
+  <button id="saveAsBtn" disabled>Save as new</button>
+</div>
+<div class="row">
+  <button id="saveUserBtn" disabled>Save (overwrite, user preset only)</button>
+  <button id="renameBtn" disabled>Rename (user preset only)</button>
+  <span id="opStatus"></span>
+</div>
+
+<h2>Destructive preset operations <span class="unverified">(not yet verified on hardware)</span></h2>
+<p class="warn">Irreversible, no undo on the device. Each button asks for confirmation first.</p>
+<div class="row">
+  <button id="discardEditsBtn" disabled>Discard unsaved edits</button>
+  <button id="factoryResetBtn" disabled>Reset to factory defaults (ID&lt;51)</button>
+  <button id="deletePresetBtn" disabled>Delete preset (ID&ge;51)</button>
+  <span id="destructiveStatus"></span>
+</div>
+
+<h2>Mixer <span class="unverified">(not yet verified on hardware)</span></h2>
+<div class="row">
+  <button id="readMasterBtn" disabled>Read master volume</button>
+  <input id="masterSlider" type="range" min="0" max="32" value="16" disabled style="width:160px">
+  <output id="masterOut">16</output>
+  <button id="setMasterBtn" disabled>Set</button>
+</div>
+<div class="row">
+  <label>Channel: <select id="channelPicker" disabled>
+    <option value="1">1</option><option value="2">2</option>
+    <option value="3">3</option><option value="4">4</option>
+  </select></label>
+  <button id="readChannelBtn" disabled>Read channel</button>
+  <span id="channelStatus"></span>
+</div>
+<div class="row">
+  <input id="channelSlider" type="range" min="0" max="32" value="16" disabled style="width:160px">
+  <output id="channelOut">16</output>
+  <button id="setChannelBtn" disabled>Set</button>
+</div>
+
+<h2>Tuner</h2>
+<p>Enabling the tuner alone does nothing -- claiming the tuner page first is required. The amp mutes while the tuner page is open.</p>
+<div class="row">
+  <label>Instrument: <select id="tunerInstrument" disabled>
+    <option value="guitar_3_plus_3">Guitar (3+3)</option>
+    <option value="guitar_6_in_line">Guitar (6-in-line)</option>
+    <option value="bass_4_string">Bass (4-string)</option>
+    <option value="ukulele">Ukulele</option>
+  </select></label>
+  <label>String: <select id="tunerMode" disabled>
+    <option value="auto">Auto</option>
+    <option value="string_1">1 (high E)</option><option value="string_2">2</option>
+    <option value="string_3">3</option><option value="string_4">4</option>
+    <option value="string_5">5</option><option value="string_6">6 (low)</option>
+  </select></label>
+</div>
+<div class="row">
+  <label>Tuning: <select id="tunerTuning" disabled></select></label>
+  <label>Reference: <input id="tunerReference" type="number" min="420" max="460" step="0.1" value="440" style="width:70px" disabled> Hz</label>
+</div>
+<div class="row">
+  <button id="tunerReadBtn" disabled>Read current settings</button>
+  <button id="tunerStartBtn" disabled>Start tuner</button>
+  <button id="tunerStopBtn" disabled>Stop tuner</button>
+</div>
+<div class="tuner-gauge">
+  <div class="tuner-note" id="tunerNote">—</div>
+  <div class="tuner-freq" id="tunerFreq">&nbsp;</div>
+  <div class="tuner-meter-track">
+    <div class="tuner-meter-center-tick"></div>
+    <div class="tuner-meter-needle" id="tunerNeedle" style="left:50%"></div>
+  </div>
+  <div class="tuner-meter-labels"><span>flat</span><span>in tune</span><span>sharp</span></div>
+</div>
+
+<h2>Additional controls from bandbox-stagehand <span class="unverified">(confirmed via this project's native client, not yet via webble itself)</span></h2>
+<p class="warn">Ported from examining the independent, MIT-licensed <a href="https://github.com/glebb/bandbox-stagehand" target="_blank" rel="noopener">bandbox-stagehand</a>
+project's hardware captures of a Trio, then exercised against a real Trio over this project's own native Swift client in Dec 2026 (see docs/protocol.md)
+-- not yet exercised through this page. Most round-tripped correctly. Five reads are expected to time out on that same unit regardless of client
+(a capability gap, not a bug here): music source muted, pickup type, favorite presets, and the dedicated STEM channel type/volume reads. STEM channel type/volume
+still update live via an unsolicited push when toggling the STEM AI / Karaoke checkboxes below, just not via their own direct read.</p>
+
+<div class="row">
+  <button id="musicSourceReadBtn" disabled>Read music source volume/muted</button>
+  <input id="musicSourceSlider" type="range" min="0" max="32" value="16" disabled style="width:160px">
+  <output id="musicSourceOut">16</output>
+  <button id="musicSourceSetBtn" disabled>Set volume</button>
+  <span id="musicSourceStatus"></span>
+</div>
+
+<div class="row">
+  <button id="pitchShiftReadBtn" disabled>Read pitch shift</button>
+  <input id="pitchShiftInput" type="number" min="-3" max="3" value="0" style="width:60px" disabled>
+  <button id="pitchShiftSetBtn" disabled>Set (-3..+3 semitones)</button>
+  <span id="pitchShiftStatus"></span>
+</div>
+
+<div class="row">
+  <button id="diReadBtn" disabled>Read DI output / direct monitor</button>
+  <label>Output: <select id="diOutputLocation" disabled>
+    <option value="phone">Phone</option><option value="flash_drive">Flash drive</option><option value="computer">Computer</option>
+  </select></label>
+  <button id="diSetBtn" disabled>Set output</button>
+  <label><input type="checkbox" id="diDirectMonitor" disabled> Direct monitor</label>
+  <button id="diMonitorSetBtn" disabled>Set monitor</button>
+  <span id="diStatus"></span>
+</div>
+
+<div class="row">
+  <button id="usbStatusBtn" disabled>Read USB status / active source</button>
+  <span id="usbStatusResult"></span>
+</div>
+
+<div class="row">
+  <label>Mic: <select id="micNumber" disabled><option value="1">1</option><option value="2">2</option></select></label>
+  <button id="micReadBtn" disabled>Read delay/reverb/sensitivity</button>
+  <input id="micDelaySlider" type="range" min="0" max="12" value="0" disabled style="width:120px">
+  <output id="micDelayOut">0</output>
+  <button id="micDelaySetBtn" disabled>Set delay</button>
+  <input id="micReverbSlider" type="range" min="0" max="12" value="0" disabled style="width:120px">
+  <output id="micReverbOut">0</output>
+  <button id="micReverbSetBtn" disabled>Set reverb</button>
+  <span id="micStatus"></span>
+</div>
+
+<div class="row">
+  <label>Guitar channel: <select id="pickupChannel" disabled><option value="1">1</option><option value="3">3</option></select></label>
+  <button id="pickupReadBtn" disabled>Read pickup type</button>
+  <select id="pickupType" disabled>
+    <option value="single_coil">Single coil</option><option value="active">Active</option><option value="passive_humbucker">Passive humbucker</option>
+  </select>
+  <button id="pickupSetBtn" disabled>Set pickup type</button>
+  <span id="pickupStatus"></span>
+</div>
+
+<div class="row">
+  <label>STEM channel: <select id="stemChannel" disabled><option value="1">1</option><option value="2">2</option><option value="3">3 (Others)</option></select></label>
+  <button id="stemTypeReadBtn" disabled>Read type</button>
+  <select id="stemType" disabled>
+    <option value="off">Off</option><option value="guitar">Guitar</option><option value="vocals">Vocals</option><option value="drums">Drums</option>
+  </select>
+  <button id="stemTypeSetBtn" disabled>Set type</button>
+</div>
+<div class="row">
+  <input id="stemVolumeSlider" type="range" min="0" max="32" value="16" disabled style="width:160px">
+  <output id="stemVolumeOut">16</output>
+  <button id="stemVolumeSetBtn" disabled>Set STEM channel volume</button>
+  <label><input type="checkbox" id="stemAiEnabled" disabled> STEM AI</label>
+  <label><input type="checkbox" id="stemKaraokeEnabled" disabled> Karaoke</label>
+  <button id="stemFlagsSetBtn" disabled>Set flags</button>
+  <span id="stemStatus"></span>
+</div>
+
+<div class="row">
+  <button id="favoritePresetsBtn" disabled>Read favorite presets</button>
+  <span id="favoritePresetsResult"></span>
+</div>
+
+<h2>Log</h2>
+<div id="log"></div>
+
+<script src="bandbox-ble.js"></script>
+<script>
+const amp = new BandBoxBLE(line => log(line));
+const statusEl = document.getElementById("status");
+const logEl = document.getElementById("log");
+let catalog = null;
+let currentPresetId = null;
+let currentDetail = null; // last getPresetDetail() result
+let channelInput = null;  // last getChannelInput() result
+
+function guitarChannel() {
+  return Number(document.getElementById("ampModel").value);
+}
+
+function log(line) {
+  const ts = new Date().toLocaleTimeString();
+  logEl.textContent += `[${ts}] ${line}\n`;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function setConnected(connected) {
+  statusEl.textContent = connected ? `connected: ${amp.deviceName}` : "disconnected";
+  document.querySelectorAll(
+    "#presetButtons button, #refreshPresetsBtn, [data-looper], #readPresetBtn, #readMasterBtn, #setMasterBtn, " +
+    "#masterSlider, #channelPicker, #readChannelBtn, #setChannelBtn, #channelSlider, " +
+    "#opName, #opGenre, #duplicateBtn, #saveAsBtn, #saveUserBtn, #renameBtn, " +
+    "#discardEditsBtn, #factoryResetBtn, #deletePresetBtn, " +
+    "#tunerInstrument, #tunerMode, #tunerTuning, #tunerReference, #tunerReadBtn, " +
+    "#musicSourceReadBtn, #musicSourceSlider, #musicSourceSetBtn, " +
+    "#pitchShiftReadBtn, #pitchShiftInput, #pitchShiftSetBtn, " +
+    "#diReadBtn, #diOutputLocation, #diSetBtn, #diDirectMonitor, #diMonitorSetBtn, " +
+    "#usbStatusBtn, " +
+    "#micNumber, #micReadBtn, #micDelaySlider, #micDelaySetBtn, #micReverbSlider, #micReverbSetBtn, " +
+    "#pickupChannel, #pickupReadBtn, #pickupType, #pickupSetBtn, " +
+    "#stemChannel, #stemTypeReadBtn, #stemType, #stemTypeSetBtn, " +
+    "#stemVolumeSlider, #stemVolumeSetBtn, #stemAiEnabled, #stemKaraokeEnabled, #stemFlagsSetBtn, " +
+    "#favoritePresetsBtn"
+  ).forEach(b => b.disabled = !connected);
+  stopTunerUI(); // also resets Start/Stop button state on either transition
+  tunerStartBtn.disabled = !connected;
+
+  looperState = {};
+  renderLooperState(looperState);
+  if (connected) {
+    amp.startLooperMonitor((partial) => {
+      Object.assign(looperState, partial);
+      renderLooperState(looperState);
+    });
+    refreshPresetList();
+  } else {
+    presetButtons.innerHTML = "";
+    presetListStatusEl.textContent = "";
+    amp.stopLooperMonitor();
+  }
+}
+
+document.getElementById("connectBtn").addEventListener("click", async () => {
+  try {
+    await amp.connect();
+    setConnected(true);
+  } catch (e) {
+    log(`connect failed: ${e.message || e}`);
+  }
+});
+
+document.getElementById("connectAllBtn").addEventListener("click", async () => {
+  try {
+    await amp.connect(true);
+    setConnected(true);
+  } catch (e) {
+    log(`connect failed: ${e.message || e}`);
+  }
+});
+
+let stopScan = null;
+const scanListEl = document.getElementById("scanList");
+const scanBtn = document.getElementById("scanBtn");
+const scanStopBtn = document.getElementById("scanStopBtn");
+
+function renderScanList(candidates) {
+  scanListEl.innerHTML = "";
+  for (const c of candidates) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const btn = document.createElement("button");
+    btn.textContent = `${c.rssi} dBm — ${c.name || "(unnamed)"} — ${c.device.id.slice(0, 8)}`;
+    btn.addEventListener("click", async () => {
+      if (stopScan) { await stopScan(); stopScan = null; }
+      scanBtn.disabled = false;
+      scanStopBtn.disabled = true;
+      try {
+        await amp.connectScanned(c.device);
+        setConnected(true);
+      } catch (e) {
+        log(`connect failed: ${e.message || e}`);
+      }
+    });
+    row.appendChild(btn);
+    scanListEl.appendChild(row);
+  }
+}
+
+scanBtn.addEventListener("click", () => {
+  try {
+    stopScan = amp.scanByRssi(renderScanList);
+    scanBtn.disabled = true;
+    scanStopBtn.disabled = false;
+  } catch (e) {
+    log(`scan failed: ${e.message || e}`);
+  }
+});
+
+scanStopBtn.addEventListener("click", async () => {
+  if (stopScan) { await stopScan(); stopScan = null; }
+  scanBtn.disabled = false;
+  scanStopBtn.disabled = true;
+});
+
+EffectCatalog.load().then(c => { catalog = c; log("effect catalog loaded"); })
+  .catch(e => log(`failed to load effect catalog: ${e.message || e}`));
+
+// Preset buttons are read from the device's own inventory (feature 0x3440),
+// not a hardcoded range -- the 27 factory presets are fixed, but user
+// presets (ID 51+) only exist once created (duplicate/save as), so a
+// hardcoded 1..27 loop never shows them.
+const presetButtons = document.getElementById("presetButtons");
+const presetListStatusEl = document.getElementById("presetListStatus");
+
+function renderPresetButtons(records) {
+  presetButtons.innerHTML = "";
+  for (const r of records) {
+    const b = document.createElement("button");
+    b.textContent = r.presetId >= 51 ? `${r.presetId}: ${r.name}` : String(r.presetId);
+    b.title = r.name;
+    b.addEventListener("click", () => {
+      currentPresetId = r.presetId;
+      amp.selectPreset(guitarChannel(), r.presetId).catch(e => log(`select failed: ${e.message || e}`));
+    });
+    presetButtons.appendChild(b);
+  }
+}
+
+async function refreshPresetList() {
+  try {
+    const records = await amp.getInventory();
+    renderPresetButtons(records);
+    presetListStatusEl.textContent = `${records.length} presets`;
+  } catch (e) {
+    presetListStatusEl.textContent = `inventory read failed: ${e.message || e}`;
+  }
+}
+
+document.getElementById("refreshPresetsBtn").addEventListener("click", refreshPresetList);
+
+document.querySelectorAll("[data-looper]").forEach(b => {
+  b.addEventListener("click", () => amp.looper(b.dataset.looper).catch(e => log(`looper failed: ${e.message || e}`)));
+});
+
+// ---- looper state machine display ----
+
+let looperState = {};
+const LOOPER_RECORDING_LABELS = ["empty", "rec L1", "rec L2", "rec L3", "undo", "discard", "cancel"];
+const LOOPER_PLAYBACK_LABELS = ["stop", "play", "pause", "resume"];
+
+// recordingState 1-3 means "recording" regardless of layer; playbackState
+// 1 (play) and 3 (resume) both render as "playing" -- see
+// ../re/PROTOCOL.md's "Looper state machine (read side)".
+function currentLooperNode(state) {
+  if (state.recordingState >= 1 && state.recordingState <= 3) return "recording";
+  if (state.playbackState === 1 || state.playbackState === 3) return "playing";
+  if (state.playbackState === 2) return "paused";
+  return "empty";
+}
+
+function renderLooperState(state) {
+  const node = currentLooperNode(state);
+  for (const id of ["empty", "recording", "playing", "paused"]) {
+    document.getElementById(`looperNode_${id}`).classList.toggle("active", id === node);
+  }
+  document.getElementById("looperLayers").textContent =
+    state.layers != null ? `${state.layers} layer${state.layers === 1 ? "" : "s"}` : " ";
+  document.getElementById("looperRaw").textContent =
+    state.recordingState != null && state.playbackState != null
+      ? `rec=${LOOPER_RECORDING_LABELS[state.recordingState] ?? state.recordingState} play=${LOOPER_PLAYBACK_LABELS[state.playbackState] ?? state.playbackState}`
+      : " ";
+  const fill = document.getElementById("looperProgressFill");
+  fill.style.width = state.length > 0 && state.position != null
+    ? `${Math.max(0, Math.min(100, (state.position / state.length) * 100))}%`
+    : "0%";
+}
+
+renderLooperState(looperState);
+
+// ---- effects ----
+
+document.getElementById("readPresetBtn").addEventListener("click", async () => {
+  const statusEl2 = document.getElementById("presetReadStatus");
+  try {
+    const selection = await amp.getSelection(guitarChannel());
+    currentPresetId = selection.presetId;
+    currentDetail = await amp.getPresetDetail(selection.presetId);
+    statusEl2.textContent = `preset ${selection.presetId}: ${currentDetail.name}`;
+    renderSlots(currentDetail);
+  } catch (e) {
+    statusEl2.textContent = `read failed: ${e.message || e}`;
+  }
+});
+
+function renderSlots(detail) {
+  const container = document.getElementById("slots");
+  container.innerHTML = "";
+  for (const slot of detail.slots) {
+    const model = catalog ? catalog.findModel(slot.algorithmId, slot.configId) : null;
+    const div = document.createElement("div");
+    div.className = "slot";
+    const title = document.createElement("h3");
+    title.textContent = `Slot ${slot.slotId}${model ? " — " + model.name : ""} ` +
+      (slot.bypassRaw === 1 ? "(bypassed)" : "(active)");
+    div.appendChild(title);
+
+    const row = document.createElement("div");
+    row.className = "row";
+    const bypassBtn = document.createElement("button");
+    bypassBtn.textContent = slot.bypassRaw === 1 ? "Enable" : "Bypass";
+    bypassBtn.addEventListener("click", async () => {
+      try {
+        await amp.setEffectBypass(guitarChannel(), currentPresetId, slot, slot.bypassRaw === 1);
+        log(`bypass toggled for slot ${slot.slotId}; press "Read current preset's effects" to refresh`);
+      } catch (e) { log(`bypass failed: ${e.message || e}`); }
+    });
+    row.appendChild(bypassBtn);
+
+    if (model && catalog) {
+      const select = document.createElement("select");
+      for (const alt of catalog.modelsForSlot(slot.slotId)) {
+        const opt = document.createElement("option");
+        opt.value = alt.model_id;
+        opt.textContent = alt.name;
+        if (alt.model_id === model.model_id) opt.selected = true;
+        select.appendChild(opt);
+      }
+      const applyBtn = document.createElement("button");
+      applyBtn.textContent = "Change model";
+      applyBtn.addEventListener("click", async () => {
+        try {
+          await amp.setEffectModel(catalog, guitarChannel(), currentPresetId, slot.slotId, model.model_id, select.value);
+          log(`model change sent; press "Read current preset's effects" to refresh`);
+        } catch (e) { log(`model change failed: ${e.message || e}`); }
+      });
+      row.appendChild(select);
+      row.appendChild(applyBtn);
+    }
+    div.appendChild(row);
+
+    if (model) {
+      const byId = new Map(model.parameters.map(p => [p.parameter_id, p]));
+      for (const param of slot.parameters) {
+        const def = byId.get(param.parameterId);
+        if (!def) continue;
+        const uiValue = def.wire_multiplier ? param.value / def.wire_multiplier : param.value;
+        const pr = document.createElement("div");
+        pr.className = "param-row";
+        const label = document.createElement("label");
+        label.textContent = def.name || `param ${param.parameterId}`;
+        const input = document.createElement("input");
+        input.type = "range";
+        input.min = def.ui_min; input.max = def.ui_max; input.step = def.ui_step || 1;
+        input.value = uiValue;
+        const out = document.createElement("output");
+        out.textContent = uiValue;
+        input.addEventListener("input", () => { out.textContent = input.value; });
+        input.addEventListener("change", async () => {
+          try {
+            await amp.setEffectParameter(guitarChannel(), currentPresetId, slot, param.parameterId,
+                                          Number(input.value), def.wire_multiplier || 1.0);
+          } catch (e) { log(`parameter set failed: ${e.message || e}`); }
+        });
+        pr.appendChild(label); pr.appendChild(input); pr.appendChild(out);
+        div.appendChild(pr);
+      }
+    }
+    container.appendChild(div);
+  }
+}
+
+// ---- preset save / duplicate / rename ----
+
+document.getElementById("duplicateBtn").addEventListener("click", async () => {
+  const statusEl4 = document.getElementById("opStatus");
+  try {
+    if (!currentPresetId) throw new Error("select a preset first");
+    const name = document.getElementById("opName").value;
+    const genre = Number(document.getElementById("opGenre").value);
+    const result = await amp.duplicatePreset(guitarChannel(), currentPresetId, name, genre);
+    statusEl4.textContent = `duplicated as new preset ${result.newPresetId}: ${result.name}`;
+    refreshPresetList();
+  } catch (e) { statusEl4.textContent = `duplicate failed: ${e.message || e}`; }
+});
+
+document.getElementById("saveAsBtn").addEventListener("click", async () => {
+  const statusEl4 = document.getElementById("opStatus");
+  try {
+    if (!currentPresetId) throw new Error("select a preset first");
+    const name = document.getElementById("opName").value;
+    const genre = Number(document.getElementById("opGenre").value);
+    const result = await amp.saveAsPreset(guitarChannel(), currentPresetId, name, genre);
+    statusEl4.textContent = `saved as new preset ${result.newPresetId}: ${result.name}`;
+    refreshPresetList();
+  } catch (e) { statusEl4.textContent = `save as failed: ${e.message || e}`; }
+});
+
+document.getElementById("saveUserBtn").addEventListener("click", async () => {
+  const statusEl4 = document.getElementById("opStatus");
+  try {
+    if (!currentPresetId) throw new Error("select a preset first");
+    const result = await amp.saveUserPreset(guitarChannel(), currentPresetId);
+    statusEl4.textContent = `saved preset ${result.sourceId ?? currentPresetId}`;
+  } catch (e) { statusEl4.textContent = `save failed: ${e.message || e}`; }
+});
+
+document.getElementById("renameBtn").addEventListener("click", async () => {
+  const statusEl4 = document.getElementById("opStatus");
+  try {
+    if (!currentPresetId) throw new Error("select a preset first");
+    const name = document.getElementById("opName").value;
+    const result = await amp.renamePreset(guitarChannel(), currentPresetId, name);
+    statusEl4.textContent = `renamed preset ${result.sourceId ?? currentPresetId} to "${result.name}"`;
+    refreshPresetList();
+  } catch (e) { statusEl4.textContent = `rename failed: ${e.message || e}`; }
+});
+
+// ---- destructive preset operations (irreversible -- confirm() gate before
+// ever passing confirmDestructive: true; see bandbox-ble.js's class comment) ----
+
+document.getElementById("discardEditsBtn").addEventListener("click", async () => {
+  const statusEl5 = document.getElementById("destructiveStatus");
+  try {
+    if (!currentPresetId) throw new Error("select a preset first");
+    if (!window.confirm(`Discard your unsaved edits to preset ${currentPresetId}? This reverts to its last saved sound and cannot be undone.`)) return;
+    await amp.discardEdits(guitarChannel(), currentPresetId, true);
+    statusEl5.textContent = `discarded unsaved edits for preset ${currentPresetId}`;
+  } catch (e) { statusEl5.textContent = `discard failed: ${e.message || e}`; }
+});
+
+document.getElementById("factoryResetBtn").addEventListener("click", async () => {
+  const statusEl5 = document.getElementById("destructiveStatus");
+  try {
+    if (!currentPresetId) throw new Error("select a preset first");
+    if (!window.confirm(`Reset preset ${currentPresetId} to its factory defaults? Any saved edits to this factory preset are permanently lost. This cannot be undone.`)) return;
+    await amp.factoryResetPreset(guitarChannel(), currentPresetId, true);
+    statusEl5.textContent = `preset ${currentPresetId} reset to factory defaults`;
+  } catch (e) { statusEl5.textContent = `factory reset failed: ${e.message || e}`; }
+});
+
+document.getElementById("deletePresetBtn").addEventListener("click", async () => {
+  const statusEl5 = document.getElementById("destructiveStatus");
+  try {
+    if (!currentPresetId) throw new Error("select a preset first");
+    if (!window.confirm(`Permanently delete preset ${currentPresetId}? This cannot be undone.`)) return;
+    await amp.deletePreset(guitarChannel(), currentPresetId, true);
+    statusEl5.textContent = `preset ${currentPresetId} deleted`;
+    currentPresetId = null;
+    refreshPresetList();
+  } catch (e) { statusEl5.textContent = `delete failed: ${e.message || e}`; }
+});
+
+// ---- mixer ----
+
+const masterSlider = document.getElementById("masterSlider");
+const masterOut = document.getElementById("masterOut");
+masterSlider.addEventListener("input", () => { masterOut.textContent = masterSlider.value; });
+
+document.getElementById("readMasterBtn").addEventListener("click", async () => {
+  try {
+    const v = await amp.getMasterVolume();
+    masterSlider.value = v.volume;
+    masterOut.textContent = v.volume;
+    log(`master volume: ${v.volume}`);
+  } catch (e) { log(`read master volume failed: ${e.message || e}`); }
+});
+
+document.getElementById("setMasterBtn").addEventListener("click", async () => {
+  try {
+    await amp.setMasterVolume(Number(masterSlider.value));
+  } catch (e) { log(`set master volume failed: ${e.message || e}`); }
+});
+
+const channelSlider = document.getElementById("channelSlider");
+const channelOut = document.getElementById("channelOut");
+channelSlider.addEventListener("input", () => { channelOut.textContent = channelSlider.value; });
+
+document.getElementById("readChannelBtn").addEventListener("click", async () => {
+  const picker = document.getElementById("channelPicker");
+  const statusEl3 = document.getElementById("channelStatus");
+  try {
+    const channel = Number(picker.value);
+    channelInput = await amp.getChannelInput(channel);
+    if (!channelInput.plugged) {
+      statusEl3.textContent = "nothing plugged into this channel";
+      return;
+    }
+    const v = await amp.getVolume(channel, channelInput.inputType);
+    channelSlider.value = v.volume;
+    channelOut.textContent = v.volume;
+    statusEl3.textContent = `input type ${channelInput.inputType}, volume ${v.volume}`;
+  } catch (e) { statusEl3.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("setChannelBtn").addEventListener("click", async () => {
+  try {
+    if (!channelInput || !channelInput.plugged) throw new Error('read the channel first');
+    const channel = Number(document.getElementById("channelPicker").value);
+    await amp.setChannelVolume(channel, channelInput.inputType, Number(channelSlider.value));
+  } catch (e) { log(`set channel volume failed: ${e.message || e}`); }
+});
+
+// ---- tuner ----
+
+const tuningSelect = document.getElementById("tunerTuning");
+for (const name of Object.keys(TUNER_TUNINGS)) {
+  const opt = document.createElement("option");
+  opt.value = name;
+  opt.textContent = name.replace(/_/g, " ");
+  tuningSelect.appendChild(opt);
+}
+
+const tunerNote = document.getElementById("tunerNote");
+const tunerFreq = document.getElementById("tunerFreq");
+const tunerNeedle = document.getElementById("tunerNeedle");
+const tunerStartBtn = document.getElementById("tunerStartBtn");
+const tunerStopBtn = document.getElementById("tunerStopBtn");
+let tunerRunning = false;
+
+// The amp's deviation scale (0x3106's "result" field) is -150..150 with its
+// unit not independently verified (see bandbox-ble.js's parseTunerMeasurement).
+// The needle clamps display to +/-50 of that range so small, musically useful
+// deviations are still visible as motion rather than pinned at the rail.
+const TUNER_METER_RANGE = 50;
+const TUNER_IN_TUNE_THRESHOLD = 3;
+
+function setTunerRunning(running) {
+  tunerRunning = running;
+  tunerStartBtn.disabled = running;
+  tunerStopBtn.disabled = !running;
+}
+
+function stopTunerUI() {
+  setTunerRunning(false);
+  amp.onTunerMeasurement = null;
+  tunerNote.textContent = "—";
+  tunerNote.classList.remove("in-tune");
+  tunerFreq.innerHTML = "&nbsp;";
+  tunerNeedle.style.left = "50%";
+  tunerNeedle.classList.remove("in-tune");
+}
+
+function renderTunerMeasurement(m) {
+  const noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  if (!m.hasSignal || m.frequency <= 0) {
+    tunerNote.textContent = "—";
+    tunerNote.classList.remove("in-tune");
+    tunerFreq.textContent = "no signal";
+    tunerNeedle.style.left = "50%";
+    tunerNeedle.classList.remove("in-tune");
+    return;
+  }
+  const midi = Math.round(69 + 12 * Math.log2(m.frequency / 440));
+  const noteLabel = `${noteNames[(midi % 12 + 12) % 12]}${Math.floor(midi / 12) - 1}`;
+  const inTune = Math.abs(m.result) < TUNER_IN_TUNE_THRESHOLD;
+
+  tunerNote.textContent = noteLabel;
+  tunerNote.classList.toggle("in-tune", inTune);
+  tunerFreq.textContent = `${m.frequency.toFixed(1)} Hz · ${m.result.toFixed(1)}`;
+
+  const pct = 50 + 50 * Math.max(-1, Math.min(1, m.result / TUNER_METER_RANGE));
+  tunerNeedle.style.left = `${pct}%`;
+  tunerNeedle.classList.toggle("in-tune", inTune);
+}
+
+document.getElementById("tunerReadBtn").addEventListener("click", async () => {
+  try {
+    const settings = await amp.getTunerSettings();
+    document.getElementById("tunerInstrument").value =
+      Object.keys(TUNER_INSTRUMENTS).find(k => TUNER_INSTRUMENTS[k] === settings.instrument) || "guitar_3_plus_3";
+    document.getElementById("tunerMode").value =
+      Object.keys(TUNER_MODES).find(k => TUNER_MODES[k] === settings.mode) || "auto";
+    tuningSelect.value =
+      Object.keys(TUNER_TUNINGS).find(k => TUNER_TUNINGS[k] === settings.tuning) || "standard";
+    document.getElementById("tunerReference").value = settings.referenceHz;
+    log(`tuner settings read: ${JSON.stringify(settings)}`);
+  } catch (e) { log(`tuner settings read failed: ${e.message || e}`); }
+});
+
+document.getElementById("tunerStartBtn").addEventListener("click", async () => {
+  try {
+    amp.onTunerMeasurement = renderTunerMeasurement;
+    await amp.startTuner({
+      instrument: document.getElementById("tunerInstrument").value,
+      mode: document.getElementById("tunerMode").value,
+      tuning: tuningSelect.value,
+      referenceHz: Number(document.getElementById("tunerReference").value),
+    });
+    setTunerRunning(true);
+    tunerNote.textContent = "…";
+    tunerFreq.textContent = "listening...";
+  } catch (e) {
+    amp.onTunerMeasurement = null;
+    log(`tuner start failed: ${e.message || e}`);
+  }
+});
+
+document.getElementById("tunerStopBtn").addEventListener("click", async () => {
+  try {
+    await amp.stopTuner();
+  } catch (e) { log(`tuner stop failed: ${e.message || e}`); }
+  stopTunerUI();
+});
+
+// ---- additional controls from bandbox-stagehand (not yet verified on our
+// hardware -- see docs/protocol.md) ----
+
+const musicSourceSlider = document.getElementById("musicSourceSlider");
+const musicSourceOut = document.getElementById("musicSourceOut");
+musicSourceSlider.addEventListener("input", () => { musicSourceOut.textContent = musicSourceSlider.value; });
+
+document.getElementById("musicSourceReadBtn").addEventListener("click", async () => {
+  const s = document.getElementById("musicSourceStatus");
+  try {
+    const volume = await amp.getMusicSourceVolume();
+    const muted = await amp.getMusicSourceMuted();
+    musicSourceSlider.value = volume;
+    musicSourceOut.textContent = volume;
+    s.textContent = `volume ${volume}, muted: ${muted}`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("musicSourceSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("musicSourceStatus");
+  try {
+    await amp.setMusicSourceVolume(Number(musicSourceSlider.value));
+    s.textContent = `set volume to ${musicSourceSlider.value}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("pitchShiftReadBtn").addEventListener("click", async () => {
+  const s = document.getElementById("pitchShiftStatus");
+  try {
+    const value = await amp.getPitchShift();
+    document.getElementById("pitchShiftInput").value = value;
+    s.textContent = `pitch shift: ${value}`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("pitchShiftSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("pitchShiftStatus");
+  try {
+    const value = Number(document.getElementById("pitchShiftInput").value);
+    await amp.setPitchShift(value);
+    s.textContent = `set pitch shift to ${value}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("diReadBtn").addEventListener("click", async () => {
+  const s = document.getElementById("diStatus");
+  try {
+    const location = await amp.getDiOutputLocation();
+    const monitor = await amp.getDiDirectMonitor();
+    document.getElementById("diOutputLocation").value =
+      Object.keys(DI_OUTPUT_LOCATIONS).find(k => DI_OUTPUT_LOCATIONS[k] === location) ?? location;
+    document.getElementById("diDirectMonitor").checked = monitor;
+    s.textContent = `output location: ${location}, direct monitor: ${monitor}`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("diSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("diStatus");
+  try {
+    await amp.setDiOutputLocation(document.getElementById("diOutputLocation").value);
+    s.textContent = `set output location to ${document.getElementById("diOutputLocation").value}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("diMonitorSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("diStatus");
+  try {
+    const checked = document.getElementById("diDirectMonitor").checked;
+    await amp.setDiDirectMonitor(checked);
+    s.textContent = `set direct monitor to ${checked}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("usbStatusBtn").addEventListener("click", async () => {
+  const s = document.getElementById("usbStatusResult");
+  try {
+    const usb = await amp.getUsbStatus();
+    const source = await amp.getActiveAudioSource();
+    s.textContent = `USB inserted: ${usb.inserted} (source_raw ${usb.sourceRaw}); active source: ${source.name ?? source.value}`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("micReadBtn").addEventListener("click", async () => {
+  const s = document.getElementById("micStatus");
+  try {
+    const mic = document.getElementById("micNumber").value;
+    const delay = mic === "1" ? await amp.getMic1Delay() : await amp.getMic2Delay();
+    const reverb = mic === "1" ? await amp.getMic1Reverb() : await amp.getMic2Reverb();
+    const sensitivity = mic === "1" ? await amp.getMic1Sensitivity() : await amp.getMic2Sensitivity();
+    document.getElementById("micDelaySlider").value = delay;
+    document.getElementById("micDelayOut").textContent = delay;
+    document.getElementById("micReverbSlider").value = reverb;
+    document.getElementById("micReverbOut").textContent = reverb;
+    s.textContent = `mic${mic}: delay ${delay}, reverb ${reverb}, sensitivity ${sensitivity} (unit not verified)`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("micDelaySlider").addEventListener("input", (e) => {
+  document.getElementById("micDelayOut").textContent = e.target.value;
+});
+document.getElementById("micReverbSlider").addEventListener("input", (e) => {
+  document.getElementById("micReverbOut").textContent = e.target.value;
+});
+
+document.getElementById("micDelaySetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("micStatus");
+  try {
+    const mic = document.getElementById("micNumber").value;
+    const value = Number(document.getElementById("micDelaySlider").value);
+    if (mic === "1") await amp.setMic1Delay(value); else await amp.setMic2Delay(value);
+    s.textContent = `set mic${mic} delay to ${value}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("micReverbSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("micStatus");
+  try {
+    const mic = document.getElementById("micNumber").value;
+    const value = Number(document.getElementById("micReverbSlider").value);
+    if (mic === "1") await amp.setMic1Reverb(value); else await amp.setMic2Reverb(value);
+    s.textContent = `set mic${mic} reverb to ${value}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("pickupReadBtn").addEventListener("click", async () => {
+  const s = document.getElementById("pickupStatus");
+  try {
+    const channel = Number(document.getElementById("pickupChannel").value);
+    const result = await amp.getPickupType(channel);
+    if (result.name) document.getElementById("pickupType").value = result.name;
+    s.textContent = `channel ${result.channel}: ${result.name ?? result.value}`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("pickupSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("pickupStatus");
+  try {
+    const channel = Number(document.getElementById("pickupChannel").value);
+    const pickupType = document.getElementById("pickupType").value;
+    await amp.setPickupType(channel, pickupType);
+    s.textContent = `set channel ${channel} pickup type to ${pickupType}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("stemTypeReadBtn").addEventListener("click", async () => {
+  const s = document.getElementById("stemStatus");
+  try {
+    const channel = Number(document.getElementById("stemChannel").value);
+    if (channel === 3) throw new Error("stem_channel_type does not support channel 3; read volume instead");
+    const result = await amp.getStemChannelType(channel);
+    s.textContent = `channel ${result.channel} type raw: ${result.value}`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+
+document.getElementById("stemTypeSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("stemStatus");
+  try {
+    const channel = Number(document.getElementById("stemChannel").value);
+    const stemType = document.getElementById("stemType").value;
+    await amp.setStemChannelType(channel, stemType);
+    s.textContent = `set channel ${channel} stem type to ${stemType}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+const stemVolumeSlider = document.getElementById("stemVolumeSlider");
+const stemVolumeOut = document.getElementById("stemVolumeOut");
+stemVolumeSlider.addEventListener("input", () => { stemVolumeOut.textContent = stemVolumeSlider.value; });
+
+document.getElementById("stemVolumeSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("stemStatus");
+  try {
+    const channel = Number(document.getElementById("stemChannel").value);
+    await amp.setStemChannelVolume(channel, Number(stemVolumeSlider.value));
+    s.textContent = `set channel ${channel} stem volume to ${stemVolumeSlider.value}`;
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("stemFlagsSetBtn").addEventListener("click", async () => {
+  const s = document.getElementById("stemStatus");
+  try {
+    await amp.setStemAiEnabled(document.getElementById("stemAiEnabled").checked);
+    await amp.setStemKaraokeEnabled(document.getElementById("stemKaraokeEnabled").checked);
+    s.textContent = "stem AI / karaoke flags set";
+  } catch (e) { s.textContent = `set failed: ${e.message || e}`; }
+});
+
+document.getElementById("favoritePresetsBtn").addEventListener("click", async () => {
+  const s = document.getElementById("favoritePresetsResult");
+  try {
+    const ids = await amp.getFavoritePresets();
+    s.textContent = `favorite presets: ${ids.join(", ") || "(none)"}`;
+  } catch (e) { s.textContent = `read failed: ${e.message || e}`; }
+});
+</script>
+</body>
+</html>

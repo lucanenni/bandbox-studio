@@ -20,7 +20,11 @@ struct ControlRequest: Decodable {
         let readFeatures: Set<UInt16> = [0x000D, 0x3440, 0x3000, 0x3001, 0x3002,
             0x3040, 0x3041, 0x3042, 0x3100, 0x3101, 0x3102, 0x3103, 0x3104,
             0x3107, 0x3140, 0x3141, 0x3143, 0x3145, 0x3146, 0x3147,
-            0x3148, 0x314A, 0x314B, 0x3805]
+            0x3148, 0x314A, 0x314B, 0x3805,
+            // Confirmed by a direct command=1 GET against a real Trio (0x2D41
+            // is deliberately excluded: the amp acks it with no value, EVENT-only).
+            0x2D42, 0x30C1, 0x3180, 0x3187, 0x200A, 0x0BA1,
+            0x0C09, 0x0C0A, 0x0C0C, 0x0C0D, 0x0C0E, 0x0C10, 0x3085, 0x3080]
         func le(_ n: UInt16) -> [UInt8] { [UInt8(n & 255), UInt8(n >> 8)] }
         var value = [UInt8]()
         let chars = Array(value_hex ?? "")
@@ -85,6 +89,18 @@ struct ControlRequest: Decodable {
                 try require(value.count == 1 && [1,2,4,8,12,16,24,32].contains(value[0]))
             case 0x3406:
                 try require(value.count == 3 && value[0] <= 4 && value[1] <= 4 && value[2] <= 32)
+            // Confirmed readable on a real Trio by a command=1 GET (see
+            // docs/protocol.md); these are their generic single-value SETs.
+            case 0x3187, 0x3085, 0x3080:
+                try require(value.count == 1 && value[0] <= 1)
+            case 0x2D42:
+                try require(value.count == 1 && value[0] <= 32)
+            case 0x0C09, 0x0C0A, 0x0C0D, 0x0C0E:
+                try require(value.count == 1 && value[0] <= 12)
+            case 0x3180:
+                try require(value.count == 1 && value[0] <= 2)
+            case 0x30C1:
+                try require(value.count == 1 && (-3...3).contains(Int8(bitPattern: value[0])))
             default: throw Invalid.request
             }
         }
